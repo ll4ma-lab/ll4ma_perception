@@ -15,6 +15,11 @@ def test_defaults_match_reference_pipeline():
     assert seg.foreground_overlap == 0.3 and seg.combine_overlap == 0.5 and seg.table_overlap == 0.5
 
 
+def test_default_sam_points_trade_parity_for_speed():
+    # The one deliberate difference from the reference (32): about twice as fast.
+    assert PipelineConfig().sam.points_per_side == 16
+
+
 def test_yaml_round_trip(tmp_path):
     cfg = PipelineConfig(device="cpu", sam=SamConfig(backend="sam2", color_order="rgb"))
     path = tmp_path / "cfg.yaml"

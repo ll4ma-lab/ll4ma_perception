@@ -4,7 +4,9 @@ Images in, segmented point cloud out, for LL4MA lab robots. No ROS, no Docker: a
 
 - **Instance segmentation:** SAM proposes masks, QuBER's LMFFNet drops background, QuBER regroups
   the masks into one per object using colour + depth, and SAM's sharper outlines are put back
-  (the method of the lab's `quber_plus_sam` service).
+  (the method of the lab's `quber_plus_sam` service). By default SAM uses 16×16 prompt points,
+  for about 1 s per frame; set `sam.points_per_side: 32` to reproduce the service exactly
+  (about 2 s per frame).
 - **Depth:** from your sensor, or from a stereo pair with **Fast-FoundationStereo**. On a
   RealSense, FFS runs on the IR pair and its depth is reprojected into the colour camera.
 - **Output:** a `SegmentedPointCloud` (points in metres, colours, a label per point) plus masks.
@@ -96,18 +98,41 @@ Outputs: `labels.png` (16-bit, 0 = background), `overlay.png`, `debug.png` (ever
 
 ## Configuration
 
-`PipelineConfig` (YAML via `ll4ma-perception config`) — the defaults reproduce the reference
-`quber_plus_sam` service. Notable options:
+`PipelineConfig` (YAML via `ll4ma-perception config`). The defaults follow the reference
+`quber_plus_sam` service, with one exception: SAM uses 16×16 prompt points instead of 32×32. That
+halves the time per frame and finds slightly fewer objects (27 instead of 29 on the sample frame).
+To reproduce the reference exactly, use a config file containing:
+
+```yaml
+sam:
+  points_per_side: 32
+```
+
+Notable options:
 
 | Option | Default | |
 |---|---|---|
-| `sam.backend` | `sam1` | `sam2` uses SAM 2.1 (`sam2_weights`, `sam2_config`) |
+| `sam.points_per_side` | `16` | SAM prompt grid (16×16). `32` is the reference: 2.1 s per frame instead of 1.0 s |
+| `sam.backend` | `sam1` | `sam2` uses SAM 2.1 (`sam2_weights`, `sam2_config`); slower than the default and misses large objects, see [docs/benchmark.md](docs/benchmark.md#sam-model-ablation) |
 | `sam.color_order` | `bgr` | the reference passes BGR to SAM (inherited quirk); `rgb` is what SAM was trained on |
 | `stereo.weights` | `ffs_23-36-37` | most accurate FFS model; `ffs_20-30-48` is fastest |
 | `stereo.scale` | `1.0` | run FFS on downscaled images (faster) |
 | `stereo.use_torch_compile` | `true` | set `false` if Triton/`torch.compile` fails on your driver |
 | `pointcloud.mask_erosion_px` | `2` | shrink masks before back-projection (drops edge pixels) |
 | `pointcloud.max_depth` | `3.0` | metres |
+
+## Speed
+
+On an RTX 4090 with a 640×480 frame:
+
+| Setting | Per frame |
+|---|---|
+| Default (SAM 16×16 prompt points) | 1.0 s |
+| Reference (`sam.points_per_side: 32`) | 2.1 s |
+
+Most of the time is SAM's mask proposals; FFS depth takes about 45 ms. Loading the models takes
+about 9 s. [docs/benchmark.md](docs/benchmark.md) has the per-stage breakdown and the other settings
+that were compared.
 
 ## Layout
 

@@ -33,7 +33,8 @@ just code; say so in your PR.
 - **Conventions for data:** colour images are RGB `uint8`; depth is `float32` metres with 0 as
   invalid; masks are `bool`; transforms are named `target_from_source`.
 - **Config, not constants.** Thresholds live in `config/schema.py` with defaults that match the
-  reference; YAML keys are checked, so typos fail loudly.
+  reference, except `sam.points_per_side` (16 instead of 32, for speed; see `docs/benchmark.md`).
+  YAML keys are checked, so typos fail loudly. Keep `config/default.yaml` in sync (a test checks).
 - Type hints and a docstring on every public class and function.
 
 ## Forks

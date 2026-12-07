@@ -1,4 +1,8 @@
-"""Configuration dataclasses. Defaults reproduce the quber_plus_sam reference pipeline."""
+"""Configuration dataclasses.
+
+Defaults reproduce the quber_plus_sam reference pipeline, except ``sam.points_per_side``: 16
+instead of the reference's 32, which halves the time per frame (see docs/benchmark.md).
+"""
 
 from __future__ import annotations
 
@@ -23,7 +27,9 @@ class SamConfig:
     sam2_config: str = "configs/sam2.1/sam2.1_hiera_l.yaml"
     # The reference passes BGR to SAM (inherited quirk); "rgb" is what SAM was trained on.
     color_order: str = "bgr"
-    points_per_side: int = 32
+    # 16x16 prompt points: ~1.0 s per frame instead of ~2.1 s. 32 reproduces the reference (finds
+    # a few more objects); see docs/benchmark.md.
+    points_per_side: int = 16
     pred_iou_thresh: float = 0.88
     stability_score_thresh: float = 0.95
     box_nms_thresh: float = 0.7
