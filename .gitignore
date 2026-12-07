@@ -12,3 +12,6 @@ build/
 *.pth
 *.pt
 outputs/
+
+# realsense-demo --save writes results next to each bundle; only bundles are test data
+tests/data/**/result/

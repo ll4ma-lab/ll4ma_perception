@@ -1,8 +1,9 @@
 """Real models on real images. Needs a CUDA GPU and downloaded weights; skipped otherwise.
 
 Uses the Fast-FoundationStereo demo pair (available when the FFS fork is installed editable,
-as in the perception_stack checkout) or a bundle saved with ``realsense-demo --save`` at
-``tests/data/sample_bundle``.
+as in the perception_stack checkout) and, if present, a RealSense capture made with
+``realsense-demo --save tests/data/sample_bundle --frames 1`` (only its ``*/bundle`` folder is
+used; the ``*/result`` folder is ignored by git).
 """
 
 from __future__ import annotations
@@ -67,9 +68,18 @@ def test_full_stereo_pipeline(pipeline, ffs_demo_frame):
     assert np.isfinite(result.pointcloud.points).all()
 
 
+def find_sample_bundle(root: Path) -> Path | None:
+    """``root`` itself if it is a bundle, else the first ``root/*/bundle`` (``--save`` layout)."""
+    if (root / "calibration.yaml").exists():
+        return root
+    found = sorted(p.parent for p in root.glob("*/bundle/calibration.yaml"))
+    return found[0] if found else None
+
+
 def test_sample_bundle(pipeline):
-    if not SAMPLE_BUNDLE.exists():
-        pytest.skip("no tests/data/sample_bundle (capture one with realsense-demo --save)")
-    bundle = FrameBundle.load(SAMPLE_BUNDLE)
+    path = find_sample_bundle(SAMPLE_BUNDLE)
+    if path is None:
+        pytest.skip("no tests/data/sample_bundle (realsense-demo --save tests/data/sample_bundle)")
+    bundle = FrameBundle.load(path)
     result = pipeline.segment_stereo(bundle.to_stereo_frame())
     assert result.num_objects > 0 and result.masks.is_disjoint()
