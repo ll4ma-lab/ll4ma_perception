@@ -19,19 +19,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ll4ma-lab/QuBER
-          ref: packaging
+          ref: ll4ma
           path: perception_stack/QuBER
           token: ${{ secrets.LL4MA_FORKS_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ll4ma-lab/Fast-FoundationStereo
-          ref: packaging
+          ref: ll4ma
           path: perception_stack/Fast-FoundationStereo
           token: ${{ secrets.LL4MA_FORKS_TOKEN || github.token }}
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
           cache-dependency-glob: perception_stack/ll4ma_perception/uv.lock
+      - name: System libraries for open3d
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libgomp1
       - name: Install
         working-directory: perception_stack/ll4ma_perception
         run: uv sync --locked --extra viz
