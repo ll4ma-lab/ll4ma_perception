@@ -1,0 +1,49 @@
+# Contributing
+
+## Checking a change
+
+```bash
+uv run pytest                      # all unit tests (CPU, no weights, seconds)
+uv run pytest tests/segmentation   # just the part you touched
+uv run pytest -m gpu -s            # real models on real images (GPU + downloaded weights)
+uv run ruff check . && uv run ruff format --check .
+```
+
+Every module in `src/ll4ma_perception/<pkg>/<module>.py` has its tests in
+`tests/<pkg>/test_<module>.py`. If you change a class or method, run its test file; if you add
+one, add tests next to the existing ones.
+
+Some tests pin behaviour to the reference `quber_plus_sam` pipeline on purpose
+(`test_combine.py` compares against a verbatim copy of its `combine_masks`; the preprocessing
+tests compare against `quber.preprocess_utils`). If one of those fails, you changed results, not
+just code; say so in your PR.
+
+## Conventions
+
+- **Small files, one main class each.** Aim for files under ~200 lines.
+- **Inject models.** Wrappers (`Sam1Proposer`, `LmffnetForeground`, `QuberRefiner`,
+  `FoundationStereoEstimator`) take the underlying model in their constructor and build the real
+  one in `from_config()` / `from_weights()`. Unit tests pass small fakes; only
+  `tests/integration` loads real weights.
+- **Interfaces in `base.py`** (`MaskProposer`, `ForegroundSegmenter`, `MaskRefiner`,
+  `DepthEstimator`): a new backend implements one and is selected in the config.
+- **No work at import time.** No global seeds, no prints, no model loading. Import torch,
+  detectron2, SAM and FFS inside the functions that need them, so `import ll4ma_perception` stays
+  fast and the numpy-only parts can be tested anywhere. Use `logging`.
+- **Conventions for data:** colour images are RGB `uint8`; depth is `float32` metres with 0 as
+  invalid; masks are `bool`; transforms are named `target_from_source`.
+- **Config, not constants.** Thresholds live in `config/schema.py` with defaults that match the
+  reference; YAML keys are checked, so typos fail loudly.
+- Type hints and a docstring on every public class and function.
+
+## Forks
+
+`QuBER` and `Fast-FoundationStereo` are ll4ma-lab forks installed from the sibling folders
+(editable path sources in `pyproject.toml`). Change them there, on their `packaging` branch.
+Before others can install this repo without the sibling folders, push the fork branches and switch
+the sources to pinned git revisions (see the comment in `pyproject.toml`).
+
+## Weights
+
+Add new weight files to `weights/registry.py` with a sha256 (`ll4ma-perception weights hash
+FILE`). Never commit weights to git.

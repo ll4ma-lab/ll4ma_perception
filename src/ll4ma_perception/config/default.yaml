@@ -1,0 +1,40 @@
+device: cuda
+seed: 0
+sam:
+  backend: sam1
+  sam1_model_type: vit_h
+  sam1_weights: sam_vit_h
+  sam2_weights: sam2.1_hiera_large
+  sam2_config: configs/sam2.1/sam2.1_hiera_l.yaml
+  color_order: bgr
+  points_per_side: 32
+  pred_iou_thresh: 0.88
+  stability_score_thresh: 0.95
+  box_nms_thresh: 0.7
+  min_mask_region_area: 300
+segmentation:
+  working_width: 640
+  working_height: 480
+  depth_min_mm: 250.0
+  depth_max_mm: 1500.0
+  foreground_overlap: 0.3
+  combine_overlap: 0.5
+  table_overlap: 0.5
+  quber_weights: quber
+  lmffnet_weights: lmffnet
+  quber_config: null
+stereo:
+  weights: ffs_23-36-37
+  valid_iters: 8
+  max_disp: 192
+  hierarchical: false
+  use_torch_compile: true
+  scale: 1.0
+  remove_invisible: true
+  registration_hole_fill_px: 1
+pointcloud:
+  min_depth: 0.1
+  max_depth: 3.0
+  mask_erosion_px: 2
+  include_background: false
+  depth_outlier_mad: null

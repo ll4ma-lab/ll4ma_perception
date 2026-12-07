@@ -1,0 +1,43 @@
+# Unit tests on CPU (GPU/weights tests are skipped automatically).
+# The lab forks are checked out next to this repo, matching the editable path sources in
+# pyproject.toml. If the forks are private, add a repo secret LL4MA_FORKS_TOKEN (a token with
+# read access to ll4ma-lab/QuBER and ll4ma-lab/Fast-FoundationStereo).
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: perception_stack/ll4ma_perception
+      - uses: actions/checkout@v4
+        with:
+          repository: ll4ma-lab/QuBER
+          ref: packaging
+          path: perception_stack/QuBER
+          token: ${{ secrets.LL4MA_FORKS_TOKEN || github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: ll4ma-lab/Fast-FoundationStereo
+          ref: packaging
+          path: perception_stack/Fast-FoundationStereo
+          token: ${{ secrets.LL4MA_FORKS_TOKEN || github.token }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: perception_stack/ll4ma_perception/uv.lock
+      - name: Install
+        working-directory: perception_stack/ll4ma_perception
+        run: uv sync --locked --extra viz
+      - name: Lint
+        working-directory: perception_stack/ll4ma_perception
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: Unit tests
+        working-directory: perception_stack/ll4ma_perception
+        run: uv run pytest -m "not gpu" --cov --cov-report=term-missing

@@ -1,0 +1,109 @@
+[project]
+name = "ll4ma-perception"
+version = "0.1.0"
+description = "RGB-D / stereo perception for LL4MA lab robots: SAM + QuBER instance segmentation, Fast-FoundationStereo depth, segmented point clouds."
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "numpy<2",
+    "opencv-python",
+    "imageio",
+    "pyyaml",
+    "huggingface_hub",
+    "torch==2.6.0",
+    "torchvision==0.21.0",
+    "segment-anything==1.0",
+    "quber",
+    "detectron2",
+    "fast-foundation-stereo",
+]
+
+[project.optional-dependencies]
+sam2 = ["sam-2"]  # facebookresearch/sam2 is distributed as "SAM-2"
+realsense = ["pyrealsense2"]
+viz = ["open3d"]
+all = ["ll4ma-perception[sam2,realsense,viz]"]
+
+[project.scripts]
+ll4ma-perception = "ll4ma_perception.cli.main:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-cov", "ruff", "pre-commit"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ll4ma_perception"]
+
+# --------------------------------------------------------------------------- uv
+[[tool.uv.index]]
+name = "pytorch-cu124"
+url = "https://download.pytorch.org/whl/cu124"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu124" }
+torchvision = { index = "pytorch-cu124" }
+# Lab forks. Editable path sources while the forks are developed side by side in
+# perception_stack/; switch to pinned git sources once their `packaging` branches are pushed:
+#   quber = { git = "https://github.com/ll4ma-lab/QuBER.git", rev = "<sha>" }
+#   fast-foundation-stereo = { git = "https://github.com/ll4ma-lab/Fast-FoundationStereo.git", rev = "<sha>" }
+quber = { path = "../QuBER", editable = true }
+fast-foundation-stereo = { path = "../Fast-FoundationStereo", editable = true }
+# Not on PyPI. Same detectron2 commit as the quber_plus_sam reference stack.
+detectron2 = { git = "https://github.com/facebookresearch/detectron2.git", rev = "1e3e13bbf607b54f62205c4c33922521822fb298" }
+sam-2 = { git = "https://github.com/facebookresearch/sam2.git", rev = "2b90b9f5ceec907a1c18123530e92e794ad901a4" }
+
+# detectron2 and sam2 only have dynamic (setup.py) metadata; declaring it here lets uv resolve
+# without building them and lets `match-runtime` build them against the locked torch.
+# detectron2's `iopath<0.1.10` cap is relaxed so it can share an environment with sam2
+# (which needs iopath>=0.1.10).
+[[tool.uv.dependency-metadata]]
+name = "detectron2"
+version = "0.6"
+requires-python = ">=3.7"
+requires-dist = [
+    "Pillow>=7.1", "matplotlib", "pycocotools>=2.0.2", "termcolor>=1.1", "yacs>=0.1.8",
+    "tabulate", "cloudpickle", "tqdm>4.29.0", "tensorboard", "fvcore>=0.1.5,<0.1.6",
+    "iopath>=0.1.7", "omegaconf>=2.1,<2.4", "hydra-core>=1.1", "black", "packaging",
+]
+
+[[tool.uv.dependency-metadata]]
+name = "sam-2"
+version = "1.0"
+requires-python = ">=3.10.0"
+requires-dist = [
+    "torch>=2.5.1", "torchvision>=0.20.1", "numpy>=1.24.4", "tqdm>=4.66.1",
+    "hydra-core>=1.3.2", "iopath>=0.1.10", "pillow>=9.4.0",
+]
+
+[tool.uv.extra-build-dependencies]
+detectron2 = [{ requirement = "torch", match-runtime = true }]
+sam-2 = [{ requirement = "torch", match-runtime = true }]
+
+[tool.uv.extra-build-variables]
+detectron2 = { TORCH_CUDA_ARCH_LIST = "7.5;8.0;8.6;8.9;9.0", MAX_JOBS = "8" }
+sam-2 = { SAM2_BUILD_CUDA = "0" }
+
+# ------------------------------------------------------------------------ tools
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "N"]
+ignore = ["N802", "N803", "N806"]  # allow K, T_ab etc. for camera maths
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --import-mode=importlib"
+markers = [
+    "gpu: needs a CUDA GPU",
+    "weights: needs downloaded model weights",
+]
+
+[tool.coverage.run]
+source = ["ll4ma_perception"]
