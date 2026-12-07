@@ -133,6 +133,8 @@ On an RTX 4090 with a 640×480 frame:
 Most of the time is SAM's mask proposals; FFS depth takes about 45 ms. Loading the models takes
 about 9 s. [docs/benchmark.md](docs/benchmark.md) has the per-stage breakdown and the other settings
 that were compared.
+[docs/speedups.md](docs/speedups.md) lists measured ways to bring a frame down to roughly 0.3 s;
+none is implemented yet.
 
 ## Layout
 
