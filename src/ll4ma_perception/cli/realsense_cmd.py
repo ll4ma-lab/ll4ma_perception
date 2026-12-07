@@ -18,7 +18,9 @@ def register(subparsers) -> None:
         default="ffs",
         help="Fast-FoundationStereo on the IR pair, or the RealSense SDK depth",
     )
-    parser.add_argument("--emitter", choices=("on", "off"), default="on", help="IR dot projector")
+    parser.add_argument(
+        "--emitter", choices=("on", "off"), default="on", help="IR dot projector (not on D405)"
+    )
     parser.add_argument("--serial", help="camera serial number (default: first found)")
     parser.add_argument("--config", type=Path, help="pipeline config YAML")
     parser.add_argument(
@@ -40,10 +42,10 @@ def run(args: argparse.Namespace) -> int:
     from ..pipeline import PerceptionPipeline
     from ..viz.overlay import debug_grid
 
-    pipeline = PerceptionPipeline.from_config(args.config)
     settings = RealSenseSettings(emitter=args.emitter == "on", serial=args.serial)
     count = 0
-    with RealSenseCamera(settings) as camera:
+    with RealSenseCamera(settings) as camera:  # open the camera first: its errors come fast
+        pipeline = PerceptionPipeline.from_config(args.config)
         while args.frames == 0 or count < args.frames:
             bundle = camera.capture()
             start = time.perf_counter()

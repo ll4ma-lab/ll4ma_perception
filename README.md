@@ -69,6 +69,9 @@ uv run ll4ma-perception realsense-demo [--depth-source ffs|sensor] [--emitter on
 uv run ll4ma-perception config my_config.yaml                        # write defaults to edit
 ```
 
+`realsense-demo` works with the D435/D455 and the D405. The D405 streams colour from its stereo
+module, so colour and IR both run at 640×480, and it has no IR projector (`--emitter` is ignored).
+
 `depth.png` is 16-bit millimetres (or `.npy` in metres); `k.yaml` holds `fx fy cx cy width height`.
 Outputs: `labels.png` (16-bit, 0 = background), `overlay.png`, `debug.png` (every stage),
 `depth.png`, `cloud.ply` (x y z rgb label).
@@ -76,7 +79,9 @@ Outputs: `labels.png` (16-bit, 0 = background), `overlay.png`, `debug.png` (ever
 ## What to send
 
 - Depth must be registered to the colour image (same size and viewpoint), in metres.
-- QuBER's depth input covers 0.25–1.5 m; keep objects within 1.5 m of the camera.
+- Keep objects **0.25–1.5 m** from the camera. QuBER and LMFFNet were trained on depth in that
+  range; nearer depth is clipped to "missing" and those objects tend to be dropped as background.
+  On a D405 (made for 7–50 cm) that means 25–50 cm.
 - Everything is resized to 640×480 for the models (masks come back at your resolution). Use a 4:3
   image, cropped around the objects if they are small in a wide view.
 - `table_mask` (optional): keep only objects that are at least half on the table.
