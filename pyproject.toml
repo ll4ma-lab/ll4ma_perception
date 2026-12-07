@@ -46,8 +46,8 @@ explicit = true
 [tool.uv.sources]
 torch = { index = "pytorch-cu124" }
 torchvision = { index = "pytorch-cu124" }
-# Lab forks. Editable path sources while the forks are developed side by side in
-# perception_stack/; switch to pinned git sources once their `packaging` branches are pushed:
+# Lab forks, on their `ll4ma` branch. Editable path sources while the forks are developed side by
+# side in perception_stack/; to install without them, pin commits from the `ll4ma` branches:
 #   quber = { git = "https://github.com/ll4ma-lab/QuBER.git", rev = "<sha>" }
 #   fast-foundation-stereo = { git = "https://github.com/ll4ma-lab/Fast-FoundationStereo.git", rev = "<sha>" }
 quber = { path = "../QuBER", editable = true }

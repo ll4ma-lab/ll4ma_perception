@@ -39,9 +39,10 @@ just code; say so in your PR.
 ## Forks
 
 `QuBER` and `Fast-FoundationStereo` are ll4ma-lab forks installed from the sibling folders
-(editable path sources in `pyproject.toml`). Change them there, on their `packaging` branch.
-Before others can install this repo without the sibling folders, push the fork branches and switch
-the sources to pinned git revisions (see the comment in `pyproject.toml`).
+(editable path sources in `pyproject.toml`). **We use their `ll4ma` branch:** make fork changes
+there and push them, since CI checks out `ll4ma`. To install this repo without the sibling
+folders, switch the sources to pinned git revisions on that branch (see the comment in
+`pyproject.toml`).
 
 ## Weights
 

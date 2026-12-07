@@ -26,17 +26,25 @@ result.masks, result.label_image  # 2D masks at the input resolution
 
 Needs Linux, an NVIDIA GPU (SAM ViT-H + QuBER use about 7 GB, FFS a few more) and
 [uv](https://docs.astral.sh/uv/). It is developed in a `perception_stack/` folder next to the
-lab's forks, which it installs from (editable) paths:
+lab's forks of QuBER and Fast-FoundationStereo, which it installs from (editable) paths.
+
+**We use the `ll4ma` branch of both forks.** It holds our changes (packaging, fixes); the forks'
+default branches only track upstream, and the code will not install from them.
 
 ```
 perception_stack/
   ll4ma_perception/         this repo
-  QuBER/                    git@github.com:ll4ma-lab/QuBER.git           (branch packaging)
-  Fast-FoundationStereo/    git@github.com:ll4ma-lab/Fast-FoundationStereo.git (branch packaging)
+  QuBER/                    git@github.com:ll4ma-lab/QuBER.git                 (branch ll4ma)
+  Fast-FoundationStereo/    git@github.com:ll4ma-lab/Fast-FoundationStereo.git (branch ll4ma)
 ```
 
 ```bash
-cd perception_stack/ll4ma_perception
+mkdir perception_stack && cd perception_stack
+git clone git@github.com:ll4ma-lab/ll4ma_perception.git
+git clone -b ll4ma git@github.com:ll4ma-lab/QuBER.git
+git clone -b ll4ma git@github.com:ll4ma-lab/Fast-FoundationStereo.git
+
+cd ll4ma_perception
 uv sync --all-extras        # torch 2.6 (cu124), detectron2 built from source (~5 min first time)
 uv run pytest               # unit tests: CPU only, no weights needed, a few seconds
 ```
