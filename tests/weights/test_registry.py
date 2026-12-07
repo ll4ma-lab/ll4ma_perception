@@ -33,3 +33,9 @@ def test_lab_weights_come_from_ll4ma_hf():
 
 def test_names_match_keys():
     assert all(spec.name == name for name, spec in REGISTRY.items())
+
+
+def test_lab_weights_are_pinned_to_a_commit():
+    for name in ("quber", "lmffnet", "ffs_23-36-37", "ffs_20-26-39", "ffs_20-30-48"):
+        revision = REGISTRY[name].source.revision
+        assert revision and len(revision) == 40, name

@@ -2,7 +2,8 @@
 
 QuBER, LMFFNet and Fast-FoundationStereo are mirrored in private ll4ma-lab Hugging Face repos
 (QuBER has no upstream license; FFS is NVIDIA non-commercial). SAM comes from Meta directly.
-Pin ``revision`` to the uploaded commits and fill in missing ``sha256`` values once known.
+The lab repos are pinned to a commit: after uploading new files, bump ``*_REVISION`` and add the
+file's sha256 (``ll4ma-perception weights hash FILE``).
 """
 
 from __future__ import annotations
@@ -12,7 +13,9 @@ from dataclasses import dataclass
 from .sources import HuggingFaceSource, UrlSource, WeightSource
 
 QUBER_REPO = "ll4ma-lab/quber"
+QUBER_REVISION = "3aa1d1c9be86e91c5df5c914f92c6c0400bf099c"
 FFS_REPO = "ll4ma-lab/fast-foundation-stereo"
+FFS_REVISION = "3b46682bcef9fba7311cf6d99e2faa77f26ec04a"
 
 
 @dataclass(frozen=True)
@@ -33,7 +36,7 @@ _FFS_SHA256 = {
 def _ffs(run: str) -> WeightSpec:
     return WeightSpec(
         f"ffs_{run}",
-        HuggingFaceSource(FFS_REPO, f"{run}/model_best_bp2_serialize.pth"),
+        HuggingFaceSource(FFS_REPO, f"{run}/model_best_bp2_serialize.pth", FFS_REVISION),
         sha256=_FFS_SHA256[run],
     )
 
@@ -50,12 +53,12 @@ def _sam2(size: str) -> WeightSpec:
 _SPECS = [
     WeightSpec(
         "quber",
-        HuggingFaceSource(QUBER_REPO, "quber.pth"),
+        HuggingFaceSource(QUBER_REPO, "quber.pth", QUBER_REVISION),
         sha256="1505d76bc9aaa515387abed8a46bd36a1757075f144a9ff12a79d318ca50a6be",
     ),
     WeightSpec(
         "lmffnet",
-        HuggingFaceSource(QUBER_REPO, "rgbd_lmffnet.pth"),
+        HuggingFaceSource(QUBER_REPO, "rgbd_lmffnet.pth", QUBER_REVISION),
         sha256="a10c2c8f8888f97492ce8bf08a64fd4ad8bea8d64be815103ced19d34d4bcf61",
     ),
     WeightSpec(
