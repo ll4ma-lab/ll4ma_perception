@@ -38,6 +38,12 @@ def test_sam2_defaults_to_base_plus_with_derived_config():
         _ = SamConfig(sam2_weights="custom").sam2_config_path
 
 
+def test_fastsam_backend():
+    sam = SamConfig(backend="fastsam")
+    assert sam.fastsam_weights == "fastsam_x"
+    assert (sam.fastsam_imgsz, sam.fastsam_conf, sam.fastsam_iou) == (640, 0.4, 0.9)
+
+
 def test_yaml_round_trip(tmp_path):
     cfg = PipelineConfig(device="cpu", sam=SamConfig(backend="sam2", color_order="rgb"))
     path = tmp_path / "cfg.yaml"

@@ -8,6 +8,10 @@ sam:
   sam1_weights: sam_vit_h
   sam2_weights: sam2.1_hiera_base_plus
   sam2_config: null
+  fastsam_weights: fastsam_x
+  fastsam_imgsz: 640
+  fastsam_conf: 0.4
+  fastsam_iou: 0.9
   color_order: bgr
   points_per_side: 16
   pred_iou_thresh: 0.88

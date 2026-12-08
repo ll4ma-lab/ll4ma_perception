@@ -4,8 +4,9 @@ Images in, segmented point cloud out, for LL4MA lab robots. No ROS, no Docker: a
 
 - **Instance segmentation:** SAM proposes masks, QuBER's LMFFNet drops background, QuBER regroups
   the masks into one per object using colour + depth, and SAM's sharper outlines are put back
-  (the method of the lab's `quber_plus_sam` service). About 0.3 s per frame by default, or
-  0.16 s with SAM 2.1 (`--sam sam2`), on an RTX 4090; see [Speed](#speed).
+  (the method of the lab's `quber_plus_sam` service). About 0.3 s per frame by default, 0.16 s
+  with SAM 2.1 (`--sam sam2`) or 0.14 s with FastSAM (`--sam fastsam`), on an RTX 4090; see
+  [Speed](#speed).
 - **Depth:** from your sensor, or from a stereo pair with **Fast-FoundationStereo**. On a
   RealSense, FFS runs on the IR pair and its depth is reprojected into the colour camera.
 - **Output:** a `SegmentedPointCloud` (points in metres, colours, a label per point) plus masks.
@@ -63,17 +64,18 @@ uv sync --all-extras        # torch 2.6 (cu124), detectron2 built from source (~
 uv run pytest               # unit tests: CPU only, no weights needed, a few seconds
 ```
 
-Extras: `sam2` (SAM 2.1 backend), `realsense` (pyrealsense2), `viz` (open3d), `all`.
+Extras: `sam2` (SAM 2.1 backend), `fastsam` (FastSAM backend, through `ultralytics`, which is
+AGPL-3.0), `realsense` (pyrealsense2), `viz` (open3d), `all`.
 
 ### Weights
 
 QuBER, LMFFNet and Fast-FoundationStereo weights are in **private** ll4ma-lab Hugging Face repos
 (QuBER has no upstream license, FFS is NVIDIA non-commercial: lab research use only). SAM comes
-from Meta. Log in once, then download:
+from Meta and FastSAM from Ultralytics. Log in once, then download:
 
 ```bash
 hf auth login                                   # a read token with access to ll4ma-lab
-uv run ll4ma-perception weights download        # quber, lmffnet, sam_vit_h, sam2.1_hiera_base_plus, ffs_23-36-37
+uv run ll4ma-perception weights download        # quber, lmffnet, sam_vit_h, sam2.1_hiera_base_plus, fastsam_x, ffs_23-36-37
 uv run ll4ma-perception weights list
 ```
 
@@ -88,13 +90,18 @@ already have, set `LL4MA_PERCEPTION_WEIGHTS_DIR` to a folder laid out like the H
 uv run ll4ma-perception segment --rgb color.png --depth depth.png --intrinsics k.yaml --out outputs/
 uv run ll4ma-perception segment --bundle captures/00000/bundle      # stereo bundle (FFS depth)
 uv run ll4ma-perception segment --bundle captures/00000/bundle --sam sam2   # SAM 2.1 instead
-uv run ll4ma-perception realsense-demo [--sam sam1|sam2] [--depth-source ffs|sensor] [--emitter on|off] [--save DIR]
+uv run ll4ma-perception segment --bundle captures/00000/bundle --sam fastsam   # FastSAM instead
+uv run ll4ma-perception realsense-demo [--sam sam1|sam2|fastsam] [--depth-source ffs|sensor] [--emitter on|off] [--save DIR]
 uv run ll4ma-perception config my_config.yaml                        # write defaults to edit
 ```
 
-`--sam` picks the mask proposer for that run: `sam1` (SAM ViT-H, the default, closest to the
-reference) or `sam2` (SAM 2.1 base-plus: about twice as fast, finds fewer objects). It overrides
-`sam.backend` from `--config`.
+`--sam` picks the mask proposer for that run. It overrides `sam.backend` from `--config`.
+
+- `sam1`: SAM ViT-H, the default, closest to the reference.
+- `sam2`: SAM 2.1 base-plus. About twice as fast, finds fewer objects.
+- `fastsam`: FastSAM-x, from the `fastsam` extra. A little faster than `sam2` and starts in a few
+  seconds. It finds more of the reference's objects than `sam2`, fewer than `sam1`, and more
+  objects the reference doesn't have.
 
 `realsense-demo` works with the D435/D455 and the D405. The D405 streams colour from its stereo
 module, so colour and IR both run at 640×480, and it has no IR projector (`--emitter` is ignored).
@@ -142,7 +149,9 @@ Notable options:
 
 | Option | Default | |
 |---|---|---|
-| `sam.backend` | `sam1` | `sam2`: SAM 2.1 (`sam.sam2_weights`, base-plus by default), about twice as fast, finds fewer of the reference's objects; see [docs/benchmark.md](docs/benchmark.md#sam-model-ablation). Also `--sam` on the command line |
+| `sam.backend` | `sam1` | `sam2`: SAM 2.1 (`sam.sam2_weights`, base-plus by default), about twice as fast, finds fewer of the reference's objects; see [docs/benchmark.md](docs/benchmark.md#sam-model-ablation). `fastsam`: FastSAM (`sam.fastsam_weights`), see [docs/benchmark.md](docs/benchmark.md#fastsam). Also `--sam` on the command line |
+| `sam.fastsam_weights` | `fastsam_x` | `fastsam_s` is smaller, but no faster per frame and splits more objects |
+| `sam.fastsam_imgsz` | `640` | FastSAM's input size. Its usual `1024` gave the same objects on the sample frame. Only `sam.precision` of the other `sam.*` settings applies to FastSAM |
 | `sam.points_per_side` | `16` | SAM prompt grid (16×16). `32` is the reference's: 0.53 s per frame instead of 0.30 s |
 | `sam.precision` | `fp16` | `fp32` runs SAM's networks in full precision |
 | `sam.compile` | `true` | `torch.compile` SAM's networks: the first frame takes about 15 s. Set `false` if Triton/`torch.compile` fails on your driver |
@@ -164,12 +173,14 @@ On an RTX 4090 with a 640×480 stereo frame (FFS depth):
 |---|---|---|
 | Default (`--sam sam1`: SAM ViT-H, 16×16 points) | 0.30 s | 27 (23) |
 | `--sam sam2` (SAM 2.1 base-plus) | 0.16 s | 22 (17) |
+| `--sam fastsam` (FastSAM-x) | 0.14 s | 30 (20) |
 | `sam.points_per_side: 32` | 0.53 s | 29 (29) |
 | Reference, exactly (config above) | 1.85 s | 29 (29) |
 
 With the camera's own depth instead of FFS, a frame takes about 25 ms less. Loading the models
-takes about 9 s (4 s with `--sam sam2`). The first frame then compiles SAM: about 15 s (4 s with
-`--sam sam2`), or about 40 s the first time on a new machine. Later frames run at full speed.
+takes about 9 s (4 s with `--sam sam2`, 3 s with `--sam fastsam`). The first frame then compiles
+SAM: about 15 s (4 s with `--sam sam2`), or about 40 s the first time on a new machine. FastSAM is
+not compiled: its first frame takes about 3 s. Later frames run at full speed.
 [docs/benchmark.md](docs/benchmark.md) has the per-stage breakdown and the other settings that
 were compared; [docs/speedups.md](docs/speedups.md) describes the speed-ups and what is left.
 
@@ -182,8 +193,8 @@ src/ll4ma_perception/
   config/         PipelineConfig and its sections
   weights/        registry of weight files, HF/URL sources, the verifying cache
   preprocessing/  depth normalization/inpainting and resizing exactly as QuBER expects
-  segmentation/   SAM 1/2 proposers and our GPU mask generator, LMFFNet foreground, QuBER refiner,
-                  combiner, filters, InstanceSegmenter (the whole 2D pipeline)
+  segmentation/   SAM 1/2 and FastSAM proposers, our GPU mask generator, LMFFNet foreground,
+                  QuBER refiner, combiner, filters, InstanceSegmenter (the whole 2D pipeline)
   depth/          Fast-FoundationStereo estimator, disparity -> depth, depth registration
   geometry/       projection and PointCloudBuilder
   pipeline.py     PerceptionPipeline
@@ -206,5 +217,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions and how to test a change.
 
 QuBER: Back et al., *High-Quality Unknown Object Instance Segmentation via Quadruple Boundary
 Error Refinement*, ICRA 2025. Fast-FoundationStereo: Wen et al., CVPR 2026 (NVIDIA, non-commercial
-license). Segment Anything / SAM 2: Meta (Apache 2.0). The SAM + QuBER combination follows the
+license). Segment Anything / SAM 2: Meta (Apache 2.0). FastSAM: Zhao et al., *Fast Segment
+Anything*, 2023, run through Ultralytics (AGPL-3.0). The SAM + QuBER combination follows the
 lab's `quber_plus_sam` service.

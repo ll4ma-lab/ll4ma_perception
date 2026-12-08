@@ -14,9 +14,10 @@ def add_pipeline_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", type=Path, help="pipeline config YAML")
     parser.add_argument(
         "--sam",
-        choices=("sam1", "sam2"),
-        help="mask proposer: sam1 (SAM ViT-H, closest to the reference) or sam2 (SAM 2.1 "
-        "base-plus, about twice as fast, finds fewer objects); default: the config's sam.backend",
+        choices=("sam1", "sam2", "fastsam"),
+        help="mask proposer: sam1 (SAM ViT-H, closest to the reference), sam2 (SAM 2.1 "
+        "base-plus, about twice as fast, finds fewer objects) or fastsam (FastSAM, needs the "
+        "fastsam extra); default: the config's sam.backend",
     )
 
 

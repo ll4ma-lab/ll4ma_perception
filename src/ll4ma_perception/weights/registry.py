@@ -1,7 +1,8 @@
 """Every weight file the pipeline uses, by name.
 
 QuBER, LMFFNet and Fast-FoundationStereo are mirrored in private ll4ma-lab Hugging Face repos
-(QuBER has no upstream license; FFS is NVIDIA non-commercial). SAM comes from Meta directly.
+(QuBER has no upstream license; FFS is NVIDIA non-commercial). SAM comes from Meta directly, and
+FastSAM from Ultralytics' GitHub releases.
 The lab repos are pinned to a commit: after uploading new files, bump ``*_REVISION`` and add the
 file's sha256 (``ll4ma-perception weights hash FILE``).
 """
@@ -50,6 +51,15 @@ def _sam2(size: str) -> WeightSpec:
     )
 
 
+FASTSAM_RELEASE = "https://github.com/ultralytics/assets/releases/download/v8.4.0"
+
+
+def _fastsam(size: str, sha256: str) -> WeightSpec:
+    return WeightSpec(
+        f"fastsam_{size}", UrlSource(f"{FASTSAM_RELEASE}/FastSAM-{size}.pt"), sha256=sha256
+    )
+
+
 _SPECS = [
     WeightSpec(
         "quber",
@@ -73,6 +83,8 @@ _SPECS = [
     _sam2("small"),
     _sam2("base_plus"),
     _sam2("large"),
+    _fastsam("s", "c9f78716a81c7aff0d608ccc73e1b82ab3aaad86005049f6a92106a0be6d0844"),
+    _fastsam("x", "752cadc2828edb1cd4bc4f9eb587100631af06ea2108f4c9ed56df4755701e76"),
 ]
 
 REGISTRY: dict[str, WeightSpec] = {spec.name: spec for spec in _SPECS}

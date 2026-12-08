@@ -125,7 +125,12 @@ class InstanceSegmenter:
 
 
 def build_proposer(cfg: PipelineConfig, store: WeightStore) -> MaskProposer:
-    """SAM 1 (reference) or SAM 2.1, as configured."""
+    """SAM 1 (reference), SAM 2.1 or FastSAM, as configured by ``cfg.sam.backend``."""
+    if cfg.sam.backend == "fastsam":
+        from .fastsam import FastSamProposer
+
+        weights = store.resolve(cfg.sam.fastsam_weights)
+        return FastSamProposer.from_config(cfg.sam, weights, cfg.device)
     if cfg.sam.backend == "sam2":
         from .sam2 import Sam2Proposer
 

@@ -83,3 +83,15 @@ def test_sam2_backend_end_to_end(sample_bundle, require_weights):
     pipeline = PerceptionPipeline.from_config(cfg, store)
     result = pipeline.segment_stereo(sample_bundle.to_stereo_frame())
     assert result.num_objects > 0 and result.masks.is_disjoint()
+
+
+def test_fastsam_backend_end_to_end(sample_bundle, require_weights):
+    pytest.importorskip("ultralytics")
+    cfg = PipelineConfig(sam=SamConfig(backend="fastsam"))
+    store = require_weights(cfg.sam.fastsam_weights, "quber", "lmffnet", "ffs_23-36-37")
+    pipeline = PerceptionPipeline.from_config(cfg, store)
+    frame = sample_bundle.to_stereo_frame()
+    first = pipeline.segment_stereo(frame)  # proposals on the main thread
+    second = pipeline.segment_stereo(frame)  # proposals in the background thread, overlapped
+    assert first.num_objects > 0 and first.masks.is_disjoint()
+    np.testing.assert_array_equal(first.debug["proposals"].data, second.debug["proposals"].data)

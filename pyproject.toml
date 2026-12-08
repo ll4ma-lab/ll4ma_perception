@@ -20,9 +20,10 @@ dependencies = [
 
 [project.optional-dependencies]
 sam2 = ["sam-2"]  # facebookresearch/sam2 is distributed as "SAM-2"
+fastsam = ["ultralytics>=8.4.230"]  # FastSAM backend (needs its `quantize` arg); AGPL-3.0
 realsense = ["pyrealsense2"]
 viz = ["open3d"]
-all = ["ll4ma-perception[sam2,realsense,viz]"]
+all = ["ll4ma-perception[sam2,fastsam,realsense,viz]"]
 
 [project.scripts]
 ll4ma-perception = "ll4ma_perception.cli.main:main"

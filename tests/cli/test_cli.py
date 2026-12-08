@@ -79,6 +79,8 @@ def test_sam_flag_chooses_the_backend(tmp_path):
     assert pipeline_config(parser.parse_args(["segment", "--bundle", "x"])) == PipelineConfig()
     args = parser.parse_args(["realsense-demo", "--sam", "sam2"])
     assert pipeline_config(args).sam.backend == "sam2"
+    args = parser.parse_args(["segment", "--bundle", "x", "--sam", "fastsam"])
+    assert pipeline_config(args).sam.backend == "fastsam"
     path = tmp_path / "cfg.yaml"
     PipelineConfig(sam=SamConfig(backend="sam2", points_per_side=32)).to_yaml(path)
     cfg = pipeline_config(parser.parse_args(["segment", "--config", str(path), "--sam", "sam1"]))

@@ -11,6 +11,8 @@ The settings on this page:
   branch.
 - **`--sam sam2`:** the default with `sam.backend: sam2`: SAM 2.1 base-plus with the same
   speed-ups (its image encoder is not compiled: that saved at most 5 ms).
+- **`--sam fastsam`:** the default with `sam.backend: fastsam`: FastSAM-x at 640 pixels, in fp16
+  (added and measured on 2026-12-08; see [FastSAM](#fastsam)).
 - **Reference:** reproduces the lab's `quber_plus_sam` service exactly. 32×32 prompt points, fp32,
   no `torch.compile`, SAM's own mask generator, no TF32 (the config is in the
   [README](../README.md#configuration)).
@@ -21,6 +23,9 @@ The settings on this page:
   27 objects; each matches its mask from before at IoU ≥ 0.97.
 - **`--sam sam2` takes 0.16 s per frame.** It finds 22 objects, 17 of which match the reference's
   29 (the default matches 23).
+- **`--sam fastsam` takes 0.14 s per frame.** Its proposals take 12 ms instead of about 190 ms, and it
+  starts in 6 s instead of 24 s. It finds 30 objects, 20 of which match the reference's 29. See
+  [FastSAM](#fastsam).
 - **With the speed-ups, SAM ViT-H at 32×32 points takes 0.53 s and finds the reference's 29
   objects** (mean IoU 0.985; the lowest, one object, 0.86). That is nearly the reference's result,
   in about half the time the old 16×16 default took.
@@ -31,7 +36,7 @@ The settings on this page:
   `--sam sam2`).
 - **Startup:** 9 s to load the models, then 15 s for the first frame, which compiles SAM (42 s the
   first time on a machine, before PyTorch's compile cache is filled). With `--sam sam2`: 4 s, then
-  4 s (12 s the first time).
+  4 s (12 s the first time). With `--sam fastsam`: 3 s, then 3 s (FastSAM is not compiled).
 - **GPU memory:** 4.6 GB allocated and 7.7 GB reserved at peak with the default.
 
 ## Setup
@@ -40,7 +45,7 @@ The settings on this page:
 |---|---|
 | GPU | NVIDIA RTX 4090, 24 GB, driver 535.309.01 |
 | CPU | AMD Ryzen 7 5700X (8 cores, 16 threads) |
-| Software | torch 2.6.0+cu124, ll4ma_perception with the speed-up changes, on top of commit `66e7518` |
+| Software | torch 2.6.0+cu124, ll4ma_perception with the speed-up changes, on top of commit `66e7518`; ultralytics 8.4.230 for [FastSAM](#fastsam) |
 | Input | `tests/data/sample_bundle/00000/bundle`: a RealSense D405 capture, 640×480, of a cluttered desk |
 | Depth | FFS `ffs_23-36-37` on the IR pair, registered to the colour camera (unless noted) |
 
@@ -60,12 +65,12 @@ The settings on this page:
 
 ## Startup
 
-| Step | Default | `--sam sam2` | Reference |
-|---|---|---|---|
-| Load SAM, LMFFNet and QuBER (`PerceptionPipeline.from_config`) | 9.0 s | 4.0 s | 10.1 s |
-| First frame: loads FFS, compiles SAM | 14.6 s | 3.7 s | 3.7 s |
-| First frame, the first time on a machine (empty compile caches) | 41.7 s | 11.8 s | n/m |
-| Every frame after that | 0.30 s | 0.16 s | 1.85 s |
+| Step | Default | `--sam sam2` | `--sam fastsam` | Reference |
+|---|---|---|---|---|
+| Load SAM, LMFFNet and QuBER (`PerceptionPipeline.from_config`) | 9.0 s | 4.0 s | 2.6 s | 10.1 s |
+| First frame: loads FFS, compiles SAM | 14.6 s | 3.7 s | 3.3 s | 3.7 s |
+| First frame, the first time on a machine (empty compile caches) | 41.7 s | 11.8 s | n/m | n/m |
+| Every frame after that | 0.30 s | 0.16 s | 0.14 s | 1.85 s |
 
 - **The first frame is slow because SAM is compiled on it.** PyTorch caches the compiled code on
   disk, so later processes compile faster. FFS was already compiled before the speed-ups.
@@ -77,20 +82,23 @@ The settings on this page:
 
 Per stage, in ms, with the stages run one after another (`overlap_depth: false`):
 
-| Stage | Default | `--sam sam2` | Before the speed-ups (default) |
-|---|---:|---:|---:|
-| **SAM proposals** | **192** | **71** | **673** |
-| QuBER refine | 50 | 43 | 83 |
-| FFS stereo depth | 43 | 42 | 43 |
-| Preprocess (resize, normalize, inpaint depth) | 15 | 15 | 30 |
-| LMFFNet foreground | 8 | 7 | 18 |
-| Point cloud | 6 | 5 | 6 |
-| Combine masks | 5 | 5 | 45 |
-| Foreground filter | 4 | 3 | 52 |
-| Register depth to the colour camera | 2 | 2 | 26 |
-| Other | 1 | 0 | 2 |
-| **Total, one stage after another** | **325** | **192** | **977** |
-| **Total, SAM overlapped with depth, preprocessing and LMFFNet (default)** | **297** | **156** | |
+| Stage | Default | `--sam sam2` | `--sam fastsam` | Before the speed-ups (default) |
+|---|---:|---:|---:|---:|
+| **SAM proposals** | **192** | **71** | **12** | **673** |
+| QuBER refine | 50 | 43 | 52 | 83 |
+| FFS stereo depth | 43 | 42 | 43 | 43 |
+| Preprocess (resize, normalize, inpaint depth) | 15 | 15 | 15 | 30 |
+| LMFFNet foreground | 8 | 7 | 7 | 18 |
+| Point cloud | 6 | 5 | 7 | 6 |
+| Combine masks | 5 | 5 | 7 | 45 |
+| Foreground filter | 4 | 3 | 4 | 52 |
+| Register depth to the colour camera | 2 | 2 | 2 | 26 |
+| Other | 1 | 0 | 1 | 2 |
+| **Total, one stage after another** | **325** | **192** | **150** | **977** |
+| **Total, SAM overlapped with depth, preprocessing and LMFFNet (default)** | **297** | **156** | **141** | |
+
+The `--sam fastsam` column was measured on 2026-12-08, in a run that measured the default at 322
+and 300 ms and `--sam sam2` at 198 and 157 ms.
 
 **What is left:**
 - **SAM:** its image encoder and prompt decoder, now in fp16 and compiled, plus the small-region
@@ -105,6 +113,7 @@ Per stage, in ms, with the stages run one after another (`overlap_depth: false`)
 |---|---|---:|---:|---:|
 | **Default** | **0.30 s** (0.28–0.34) | 27 | 23 (0.87) | 132,208 |
 | `--sam sam2` | 0.16 s (0.15–0.17) | 22 | 17 (0.89) | 88,030 |
+| `--sam fastsam` (FastSAM-x, 640) | 0.14 s (0.14–0.15) | 30 | 20 (0.85) | 152,328 |
 | Default with 32×32 points (`sam.points_per_side: 32`) | 0.53 s (0.52–0.55) | 29 | 29 (0.985) | 155,943 |
 | Default, with D405 sensor depth instead of FFS | 0.27 s (0.26–0.28) | 26 | n/a | 184,898 |
 | `--sam sam2`, with D405 sensor depth | 0.13 s (0.13–0.14) | 22 | n/a | 68,072 |
@@ -342,6 +351,85 @@ then how many of the default's 27.
 another size, set `sam.sam2_weights: sam2.1_hiera_<size>` (`tiny`, `small`, `base_plus`,
 `large`); `sam.sam2_config` follows it.
 
+## FastSAM
+
+FastSAM (`--sam fastsam`) instead of SAM, measured on 2026-12-08. FastSAM is a YOLOv8 instance
+segmentation network trained on SAM's SA-1B masks. It proposes every object in one pass, with no
+prompt grid. It runs through `ultralytics` 8.4.230 (the `fastsam` extra, AGPL-3.0).
+
+**Method:** the same frame and [method](#setup) as above: one process per setting, 2 warm-up runs,
+then 10 timed runs, median. The reference, the default and `--sam sam2` were measured again in the
+same session, and agreed with the tables above: 1.85 s, 0.30 s and 0.16 s. The rest of the
+pipeline is unchanged: LMFFNet, QuBER, the combine step and FFS depth.
+
+**Summary:**
+- **FastSAM's proposals take 12 ms,** against 189 ms for SAM ViT-H and 72 ms for SAM 2.1.
+- **A frame takes 0.14 s,** against 0.30 s for the default and 0.16 s for `--sam sam2`. That is
+  less of a saving than the proposals suggest:
+  - Without SAM, the other stages take about 130 ms: QuBER 52 ms, FFS 43 ms, preprocessing 15 ms.
+  - SAM 2.1's proposals were already mostly hidden behind the depth branch by the overlap.
+- **Startup is much shorter:** 2.6 s to load the models and 3.3 s for the first frame, because
+  nothing is compiled. The default takes 9 s and then 15 s.
+- **GPU memory:** at peak, 1.2 GB allocated and 1.6 GB reserved. The default took 4.3 GB and
+  7.2 GB in the same run.
+- **Agreement with the reference is between SAM 2.1's and the default's.**
+  - It finds 30 objects, and 20 of them match the reference's 29. SAM 2.1 matches 17, and the
+    default 23.
+  - It finds 10 objects the reference doesn't, against 4 for the default.
+  - In the image below, the monitor, keyboard, bottle, mouse pad and pens come out whole. The hand
+    on the mouse is split into pieces, and there are specks in the bottom-left corner.
+
+| Setting | Per frame, median (min–max) | Proposals step | Proposals (after foreground filter) | Objects found | Match the reference's 29 (mean IoU) | Match the default's 27 | Extra objects |
+|---|---|---:|---:|---:|---:|---:|---:|
+| SAM ViT-H 16×16 (default) | 0.30 s (0.29–0.31) | 189 ms | 77 (56) | 27 | 23 (0.87) | 27 | 4 |
+| SAM 2.1 base-plus (`--sam sam2`) | 0.16 s (0.16–0.17) | 72 ms | 31 (26) | 22 | 17 (0.89) | 19 | 5 |
+| **FastSAM-x, 640 (`--sam fastsam`)** | **0.14 s** (0.14–0.15) | **12 ms** | 74 (51) | 30 | 20 (0.85) | 20 | 10 |
+| FastSAM-x, 1024 | 0.14 s (0.14–0.15) | 15 ms | 75 (54) | 31 | 19 (0.85) | 19 | 12 |
+| FastSAM-s, 640 | 0.14 s (0.14–0.16) | 10 ms | 77 (52) | 29 | 20 (0.79) | 23 | 9 |
+| FastSAM-s, 1024 | 0.13 s (0.13–0.15) | 10 ms | 74 (54) | 22 | 17 (0.81) | 18 | 5 |
+| FastSAM-x, 640, fp32 | 0.14 s (0.14–0.16) | 13 ms | 74 (51) | 30 | 20 (0.85) | 20 | 10 |
+| FastSAM-x, 1024, fp32 | 0.15 s (0.15–0.17) | 27 ms | 75 (54) | 31 | 21 (0.86) | 20 | 10 |
+| FastSAM-x, 640, `fastsam_conf: 0.25` | 0.15 s (0.14–0.17) | 13 ms | 95 (65) | 31 | 19 (0.86) | 19 | 12 |
+| FastSAM-x, 640, `fastsam_iou: 0.7` | 0.14 s (0.14–0.16) | 12 ms | 69 (47) | 31 | 22 (0.84) | 22 | 9 |
+| FastSAM-x, 1024, `fastsam_conf: 0.25` | 0.15 s (0.15–0.18) | 15 ms | 103 (74) | 30 | 20 (0.82) | 20 | 10 |
+| FastSAM-x, 1024, `fastsam_iou: 0.7` | 0.14 s (0.14–0.16) | 14 ms | 72 (51) | 30 | 20 (0.83) | 18 | 10 |
+
+Unless noted, FastSAM runs in fp16 with `fastsam_conf: 0.4` and `fastsam_iou: 0.9`, the FastSAM
+authors' settings. 640 and 1024 are the network's input size (`fastsam_imgsz`). "Extra objects"
+match nothing in the reference.
+
+![Final objects with FastSAM, next to the reference, the default and SAM 2.1](images/fastsam_ablation.jpg)
+
+**Findings:**
+- **640 pixels is the default size.**
+  - It matches the working image's width, so nothing is upscaled.
+  - It gives the same frame time and agreement as FastSAM's usual 1024, and its proposals are 3 ms
+    faster.
+- **FastSAM-s is no faster per frame and splits objects.**
+  - Its proposals save 2 ms over FastSAM-x, and the overlap hides most of that.
+  - It breaks the bottle into pieces and misses the mouse pad (see the image).
+  - At 1024 it finds only 22 objects.
+- **fp16 makes no difference at 640.** At 1024 it halves the proposal time (27 ms to 15 ms) and
+  changes two matches.
+- **The thresholds barely matter on this frame.**
+  - `fastsam_conf: 0.25` adds 20–30 proposals and 6–7 ms, with no more matches.
+  - `fastsam_iou: 0.7` (ultralytics' own default for FastSAM) matched 22 instead of 20 at 640,
+    but 20 instead of 19 at 1024. One frame is not enough to change the default; compare on more
+    scenes.
+- **`torch.compile` does not work.** With ultralytics' `compile=True`, FastSAM returned no masks,
+  in fp16 and in fp32, so `sam.compile` does not apply to it.
+- **To speed the pipeline up further with FastSAM, look at the other stages.** QuBER's
+  post-processing ([speedups.md](speedups.md) item 18) and FFS through TensorRT (item 17) are the
+  largest.
+
+**Caveats:**
+- This is one frame, and agreement is not accuracy. The reference is SAM ViT-H output, so the SAM
+  ViT-H default is bound to agree with it more. To choose between the proposers on accuracy,
+  compare them on a labelled dataset such as OSD.
+- ultralytics is AGPL-3.0. The `fastsam` extra is optional, and nothing else imports it.
+- ultralytics sends usage analytics and installs missing packages unless it is offline. The
+  backend sets `YOLO_OFFLINE=1` before loading it, unless that variable is already set.
+
 ## Other measurements
 
 These are spot checks from the same day, not the timed benchmark above, all with the old
@@ -373,5 +461,5 @@ reference settings (before the 16×16 default and before the speed-ups).
 - **This is one frame on one machine.** The time depends on how many masks SAM proposes: busier
   scenes produce more of them. On a smaller GPU, the SAM image encoder and FFS will take longer.
 - **GPU memory is PyTorch's figure:** at peak, 4.6 GB allocated and 7.7 GB reserved with the
-  default (5.6 GB reserved without the overlap), 2.3 and 4.4 GB with `--sam sam2`, and 6.4 and
-  7.3 GB with the reference. `nvidia-smi` will show somewhat more, for the CUDA context.
+  default (5.6 GB reserved without the overlap), 2.3 and 4.4 GB with `--sam sam2`, 1.2 and 1.6 GB
+  with `--sam fastsam`, and 6.4 and 7.3 GB with the reference. `nvidia-smi` will show somewhat more, for the CUDA context.

@@ -1,6 +1,7 @@
 """Configuration dataclasses.
 
-Defaults follow the quber_plus_sam reference pipeline, with speed settings on top:
+Defaults follow the quber_plus_sam reference pipeline, with speed settings on top. ``sam.backend``
+picks the mask proposer: SAM ViT-H (the default), SAM 2.1 or FastSAM. Speed settings:
 ``sam.points_per_side`` 16 instead of 32 (finds a few fewer objects), and fp16, ``torch.compile``,
 our GPU mask generator, TF32 and running SAM while depth is estimated (same objects). See
 docs/benchmark.md and docs/speedups.md.
@@ -25,12 +26,21 @@ class SamConfig:
     """Mask proposals from SAM's automatic mask generator."""
 
     # "sam1": segment_anything ViT-H, closest to the reference. "sam2": SAM 2.1, about twice as
-    # fast but finds fewer of the reference's objects (docs/benchmark.md).
+    # fast but finds fewer of the reference's objects. "fastsam": FastSAM (a YOLOv8 segmentation
+    # network trained on SAM's data, via ultralytics; the ``fastsam`` extra). See docs/benchmark.md.
     backend: str = "sam1"
     sam1_model_type: str = "vit_h"
     sam1_weights: str = "sam_vit_h"
     sam2_weights: str = "sam2.1_hiera_base_plus"
     sam2_config: str | None = None  # None: derived from sam2_weights (see sam2_config_path)
+    # FastSAM settings (backend "fastsam" only). The SAM 1/2 settings below do not apply to it,
+    # except ``precision``; it always gets the BGR image ultralytics expects.
+    # FastSAM-x at 640 (the working width, so no upscaling): same objects and frame time as
+    # FastSAM's usual 1024 on the sample frame. FastSAM-s split more objects (docs/benchmark.md).
+    fastsam_weights: str = "fastsam_x"  # "fastsam_x" or "fastsam_s"
+    fastsam_imgsz: int = 640  # the network's input size (longest side)
+    fastsam_conf: float = 0.4  # confidence threshold for a mask
+    fastsam_iou: float = 0.9  # NMS IoU threshold between masks
     # The reference passes BGR to SAM (inherited quirk); "rgb" is what SAM was trained on.
     color_order: str = "bgr"
     # 16x16 prompt points: about half the time of the reference's 32 (finds a few fewer
@@ -46,7 +56,7 @@ class SamConfig:
     mask_generator: str = "gpu"  # "gpu": ours, same output, masks stay on the GPU; "sam": SAM's
 
     def __post_init__(self) -> None:
-        _check_choice("sam.backend", self.backend, ("sam1", "sam2"))
+        _check_choice("sam.backend", self.backend, ("sam1", "sam2", "fastsam"))
         _check_choice("sam.color_order", self.color_order, ("bgr", "rgb"))
         _check_choice("sam.precision", self.precision, ("fp16", "fp32"))
         _check_choice("sam.mask_generator", self.mask_generator, ("gpu", "sam"))
