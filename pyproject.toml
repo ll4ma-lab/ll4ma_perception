@@ -99,6 +99,7 @@ ignore = ["N802", "N803", "N806"]  # allow K, T_ab etc. for camera maths
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]  # for tests/reference_impls.py
 addopts = "-ra --import-mode=importlib"
 markers = [
     "gpu: needs a CUDA GPU",

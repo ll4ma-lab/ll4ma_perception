@@ -131,3 +131,49 @@ def test_seed_everything_is_reproducible():
     a = np.random.rand()
     seed_everything(3)
     assert np.random.rand() == a
+
+
+class ProposingSegmenter(FakeSegmenter):
+    """Also has ``propose``, as InstanceSegmenter: records where proposals were made."""
+
+    def __init__(self, masks):
+        super().__init__(masks)
+        self.proposed, self.received = [], []
+
+    def propose(self, rgb):
+        import threading
+
+        self.proposed.append((rgb, threading.current_thread().name))
+        return self.masks
+
+    def segment(self, rgb, depth, table_mask=None, proposals=None):
+        self.received.append(None if proposals is None else proposals.result())
+        return super().segment(rgb, depth, table_mask)
+
+
+@pytest.mark.gpu
+def test_overlap_from_the_second_frame_of_each_kind(scene, intrinsics):
+    rgb, depth, masks = scene
+    ir = np.full((480, 640), 100, np.uint8)
+    frame = StereoFrame(
+        ir, ir, StereoCalibration(intrinsics, 0.05), rgb, intrinsics, RigidTransform.identity()
+    )
+    segmenter = ProposingSegmenter(masks)
+    pipe = PerceptionPipeline(segmenter, depth_estimator=ConstantDepth(), overlap_device="cuda")
+    pipe.segment_stereo(frame)  # first stereo frame: in turn (it compiles the models)
+    assert segmenter.proposed == [] and segmenter.received == [None]
+    result = pipe.segment_stereo(frame)
+    ((image, thread),) = segmenter.proposed
+    assert image is rgb and thread.startswith("sam-proposals")
+    assert segmenter.received[1] is masks and result.num_objects == 2
+    pipe.segment_rgbd(rgb, depth, intrinsics)  # first RGB-D frame: in turn again
+    assert segmenter.received[2] is None
+    pipe.segment_rgbd(rgb, depth, intrinsics)
+    assert len(segmenter.proposed) == 2 and segmenter.received[3] is masks
+
+
+def test_no_overlap_by_default(scene, intrinsics):
+    rgb, depth, masks = scene
+    segmenter = ProposingSegmenter(masks)
+    PerceptionPipeline(segmenter).segment_rgbd(rgb, depth, intrinsics)
+    assert segmenter.proposed == [] and segmenter.received == [None]

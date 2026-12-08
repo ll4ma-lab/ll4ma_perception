@@ -7,7 +7,7 @@ import argparse
 from ..weights.registry import REGISTRY
 from ..weights.store import WeightStore, sha256_of
 
-DEFAULT_SET = ("quber", "lmffnet", "sam_vit_h", "ffs_23-36-37")
+DEFAULT_SET = ("quber", "lmffnet", "sam_vit_h", "sam2.1_hiera_base_plus", "ffs_23-36-37")
 
 
 def register(subparsers) -> None:

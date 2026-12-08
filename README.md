@@ -4,9 +4,8 @@ Images in, segmented point cloud out, for LL4MA lab robots. No ROS, no Docker: a
 
 - **Instance segmentation:** SAM proposes masks, QuBER's LMFFNet drops background, QuBER regroups
   the masks into one per object using colour + depth, and SAM's sharper outlines are put back
-  (the method of the lab's `quber_plus_sam` service). By default SAM uses 16×16 prompt points,
-  for about 1 s per frame; set `sam.points_per_side: 32` to reproduce the service exactly
-  (about 2 s per frame).
+  (the method of the lab's `quber_plus_sam` service). About 0.3 s per frame by default, or
+  0.16 s with SAM 2.1 (`--sam sam2`), on an RTX 4090; see [Speed](#speed).
 - **Depth:** from your sensor, or from a stereo pair with **Fast-FoundationStereo**. On a
   RealSense, FFS runs on the IR pair and its depth is reprojected into the colour camera.
 - **Output:** a `SegmentedPointCloud` (points in metres, colours, a label per point) plus masks.
@@ -24,9 +23,22 @@ in_base = cloud.transformed(base_from_camera)
 result.masks, result.label_image  # 2D masks at the input resolution
 ```
 
+## Demos
+
+`ll4ma-perception realsense-demo` live on a RealSense. Panels: colour, depth, LMFFNet foreground,
+SAM proposals, QuBER, and the final result with its object count.
+
+**`--sam sam1`** (SAM ViT-H, the default)
+
+![realsense-demo with SAM ViT-H](docs/images/ll4ma_perception_demo_sam1.gif)
+
+**`--sam sam2`** (SAM 2.1 base-plus)
+
+![realsense-demo with SAM 2.1](docs/images/ll4ma_perception_demo_sam2.gif)
+
 ## Install
 
-Needs Linux, an NVIDIA GPU (SAM ViT-H + QuBER use about 7 GB, FFS a few more) and
+Needs Linux, an NVIDIA GPU (about 8 GB for SAM ViT-H, QuBER and FFS) and
 [uv](https://docs.astral.sh/uv/). It is developed in a `perception_stack/` folder next to the
 lab's forks of QuBER and Fast-FoundationStereo, which it installs from (editable) paths.
 
@@ -61,7 +73,7 @@ from Meta. Log in once, then download:
 
 ```bash
 hf auth login                                   # a read token with access to ll4ma-lab
-uv run ll4ma-perception weights download        # quber, lmffnet, sam_vit_h, ffs_23-36-37
+uv run ll4ma-perception weights download        # quber, lmffnet, sam_vit_h, sam2.1_hiera_base_plus, ffs_23-36-37
 uv run ll4ma-perception weights list
 ```
 
@@ -75,9 +87,14 @@ already have, set `LL4MA_PERCEPTION_WEIGHTS_DIR` to a folder laid out like the H
 ```bash
 uv run ll4ma-perception segment --rgb color.png --depth depth.png --intrinsics k.yaml --out outputs/
 uv run ll4ma-perception segment --bundle captures/00000/bundle      # stereo bundle (FFS depth)
-uv run ll4ma-perception realsense-demo [--depth-source ffs|sensor] [--emitter on|off] [--save DIR]
+uv run ll4ma-perception segment --bundle captures/00000/bundle --sam sam2   # SAM 2.1 instead
+uv run ll4ma-perception realsense-demo [--sam sam1|sam2] [--depth-source ffs|sensor] [--emitter on|off] [--save DIR]
 uv run ll4ma-perception config my_config.yaml                        # write defaults to edit
 ```
+
+`--sam` picks the mask proposer for that run: `sam1` (SAM ViT-H, the default, closest to the
+reference) or `sam2` (SAM 2.1 base-plus: about twice as fast, finds fewer objects). It overrides
+`sam.backend` from `--config`.
 
 `realsense-demo` works with the D435/D455 and the D405. The D405 streams colour from its stereo
 module, so colour and IR both run at 640×480, and it has no IR projector (`--emitter` is ignored).
@@ -99,21 +116,39 @@ Outputs: `labels.png` (16-bit, 0 = background), `overlay.png`, `debug.png` (ever
 ## Configuration
 
 `PipelineConfig` (YAML via `ll4ma-perception config`). The defaults follow the reference
-`quber_plus_sam` service, with one exception: SAM uses 16×16 prompt points instead of 32×32. That
-halves the time per frame and finds slightly fewer objects (27 instead of 29 on the sample frame).
-To reproduce the reference exactly, use a config file containing:
+`quber_plus_sam` service, except for speed:
+
+- SAM uses 16×16 prompt points instead of 32×32. It finds slightly fewer objects: 27 instead of
+  29 on the sample frame.
+- SAM runs in fp16 and compiled, with our GPU version of its mask generator and TF32 matrix
+  maths, and its proposals overlap with depth estimation. These keep the same objects (SAM's
+  proposals agree at IoU ≥ 0.999).
+
+To reproduce the reference exactly (about 1.9 s per frame), use a config file containing:
 
 ```yaml
+allow_tf32: false
 sam:
   points_per_side: 32
+  precision: fp32
+  compile: false
+  mask_generator: sam
 ```
+
+With only `points_per_side: 32`, you get the reference's 29 objects (mean IoU 0.985) in 0.53 s per
+frame.
 
 Notable options:
 
 | Option | Default | |
 |---|---|---|
-| `sam.points_per_side` | `16` | SAM prompt grid (16×16). `32` is the reference: 2.1 s per frame instead of 1.0 s |
-| `sam.backend` | `sam1` | `sam2` uses SAM 2.1 (`sam2_weights`, `sam2_config`); slower than the default and misses large objects, see [docs/benchmark.md](docs/benchmark.md#sam-model-ablation) |
+| `sam.backend` | `sam1` | `sam2`: SAM 2.1 (`sam.sam2_weights`, base-plus by default), about twice as fast, finds fewer of the reference's objects; see [docs/benchmark.md](docs/benchmark.md#sam-model-ablation). Also `--sam` on the command line |
+| `sam.points_per_side` | `16` | SAM prompt grid (16×16). `32` is the reference's: 0.53 s per frame instead of 0.30 s |
+| `sam.precision` | `fp16` | `fp32` runs SAM's networks in full precision |
+| `sam.compile` | `true` | `torch.compile` SAM's networks: the first frame takes about 15 s. Set `false` if Triton/`torch.compile` fails on your driver |
+| `sam.mask_generator` | `gpu` | our mask generator, which gives the same masks as SAM's; `sam` uses SAM's own (slower) |
+| `allow_tf32` | `true` | TF32 matrix maths on Ampere and newer GPUs |
+| `overlap_depth` | `true` | on CUDA, compute SAM's proposals while depth is estimated (from the second frame of each kind); same masks |
 | `sam.color_order` | `bgr` | the reference passes BGR to SAM (inherited quirk); `rgb` is what SAM was trained on |
 | `stereo.weights` | `ffs_23-36-37` | most accurate FFS model; `ffs_20-30-48` is fastest |
 | `stereo.scale` | `1.0` | run FFS on downscaled images (faster) |
@@ -123,18 +158,20 @@ Notable options:
 
 ## Speed
 
-On an RTX 4090 with a 640×480 frame:
+On an RTX 4090 with a 640×480 stereo frame (FFS depth):
 
-| Setting | Per frame |
-|---|---|
-| Default (SAM 16×16 prompt points) | 1.0 s |
-| Reference (`sam.points_per_side: 32`) | 2.1 s |
+| Setting | Per frame | Objects on the sample frame (match the reference's 29) |
+|---|---|---|
+| Default (`--sam sam1`: SAM ViT-H, 16×16 points) | 0.30 s | 27 (23) |
+| `--sam sam2` (SAM 2.1 base-plus) | 0.16 s | 22 (17) |
+| `sam.points_per_side: 32` | 0.53 s | 29 (29) |
+| Reference, exactly (config above) | 1.85 s | 29 (29) |
 
-Most of the time is SAM's mask proposals; FFS depth takes about 45 ms. Loading the models takes
-about 9 s. [docs/benchmark.md](docs/benchmark.md) has the per-stage breakdown and the other settings
-that were compared.
-[docs/speedups.md](docs/speedups.md) lists measured ways to bring a frame down to roughly 0.3 s;
-none is implemented yet.
+With the camera's own depth instead of FFS, a frame takes about 25 ms less. Loading the models
+takes about 9 s (4 s with `--sam sam2`). The first frame then compiles SAM: about 15 s (4 s with
+`--sam sam2`), or about 40 s the first time on a new machine. Later frames run at full speed.
+[docs/benchmark.md](docs/benchmark.md) has the per-stage breakdown and the other settings that
+were compared; [docs/speedups.md](docs/speedups.md) describes the speed-ups and what is left.
 
 ## Layout
 
@@ -145,13 +182,15 @@ src/ll4ma_perception/
   config/         PipelineConfig and its sections
   weights/        registry of weight files, HF/URL sources, the verifying cache
   preprocessing/  depth normalization/inpainting and resizing exactly as QuBER expects
-  segmentation/   SAM 1/2 proposers, LMFFNet foreground, QuBER refiner, combiner, filters,
-                  InstanceSegmenter (the whole 2D pipeline)
+  segmentation/   SAM 1/2 proposers and our GPU mask generator, LMFFNet foreground, QuBER refiner,
+                  combiner, filters, InstanceSegmenter (the whole 2D pipeline)
   depth/          Fast-FoundationStereo estimator, disparity -> depth, depth registration
   geometry/       projection and PointCloudBuilder
   pipeline.py     PerceptionPipeline
+  torch_utils.py  helpers that keep the torch versions of numpy stages exact
   fileio/ viz/ cameras/ cli/
-tests/            mirrors src/; integration/ needs a GPU and weights
+tests/            mirrors src/; integration/ needs a GPU and weights; reference_impls.py holds
+                  the numpy versions the torch stages are checked against
 demos/            short scripts using the public API
 ```
 

@@ -9,6 +9,7 @@ import numpy as np
 
 from ..structures.masks import InstanceMasks
 from .base import MaskRefiner, RefinementOutput
+from .quber_inputs import QuberInputBuilder
 
 
 class QuberPredictorLike(Protocol):
@@ -30,10 +31,18 @@ def refinement_from_output(output: dict[str, Any], height: int, width: int) -> R
 
 
 class QuberRefiner(MaskRefiner):
-    """Wraps ``quber.predictor.QuBERPredictor`` (BGR + normalized depth + uint8 masks in)."""
+    """Wraps ``quber.predictor.QuBERPredictor`` (BGR + normalized depth + masks in).
 
-    def __init__(self, predictor: QuberPredictorLike) -> None:
+    With an ``input_builder``, the network's inputs are built on the GPU and passed to QuBER's
+    model directly, skipping ``predict``'s numpy loop (same inputs). Without one, as with the
+    stub predictors in the tests, ``predictor.predict`` is called.
+    """
+
+    def __init__(
+        self, predictor: QuberPredictorLike, input_builder: QuberInputBuilder | None = None
+    ) -> None:
         self.predictor = predictor
+        self.input_builder = input_builder
 
     @classmethod
     def from_weights(
@@ -44,7 +53,7 @@ class QuberRefiner(MaskRefiner):
 
         config_file = config_file or quber.default_config_path()
         predictor = QuBERPredictor(config_file, weights_file=weights, device=device, verbose=False)
-        return cls(predictor)
+        return cls(predictor, QuberInputBuilder.from_predictor(predictor, device))
 
     def refine(
         self, rgb: np.ndarray, depth_u8: np.ndarray, initial: InstanceMasks
@@ -52,7 +61,11 @@ class QuberRefiner(MaskRefiner):
         import torch
 
         bgr = np.ascontiguousarray(rgb[:, :, ::-1])
-        masks_u8 = initial.data.astype(np.uint8) * 255
         with torch.no_grad():
-            output = self.predictor.predict(bgr, depth_u8, masks_u8)[0]
+            if self.input_builder is not None:
+                inputs = self.input_builder(bgr, depth_u8, initial)
+                output = self.predictor.model([inputs])[0]
+            else:
+                masks_u8 = initial.data.astype(np.uint8) * 255
+                output = self.predictor.predict(bgr, depth_u8, masks_u8)[0]
         return refinement_from_output(output, *rgb.shape[:2])

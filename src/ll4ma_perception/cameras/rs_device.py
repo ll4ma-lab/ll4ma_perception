@@ -34,6 +34,26 @@ def describe_device(device, rs) -> str:
     return f"{name} ({device.get_info(rs.camera_info.serial_number)})"
 
 
+def require_ir_pair(device, rs) -> None:
+    """Raise a clear error if the camera cannot stream the right IR image (index 2).
+
+    Over USB 2 a D4xx offers only the left IR image, and the SDK then fails with nothing
+    more than "Couldn't resolve requests"."""
+    stereo = device.first_depth_sensor()
+    if any(
+        p.stream_type() == rs.stream.infrared and p.stream_index() == 2
+        for p in stereo.get_stream_profiles()
+    ):
+        return
+    usb_info = rs.camera_info.usb_type_descriptor
+    usb = device.get_info(usb_info) if device.supports(usb_info) else "unknown"
+    raise RuntimeError(
+        f"{describe_device(device, rs)} offers no right IR stream (connected as USB {usb}). "
+        "Over USB 2 it streams only the left IR image: plug it into a USB 3 port with a "
+        "USB 3 cable, and if the camera end is USB-C, try flipping that plug."
+    )
+
+
 def color_on_stereo_sensor(device, rs) -> bool:
     """True if the stereo module also streams colour (D405)."""
     stereo = device.first_depth_sensor()

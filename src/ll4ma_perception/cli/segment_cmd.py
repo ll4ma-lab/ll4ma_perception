@@ -9,6 +9,7 @@ from ..fileio.calibration import load_intrinsics
 from ..fileio.frame_bundle import FrameBundle
 from ..fileio.images import load_depth, load_gray, load_rgb
 from ..fileio.result_writer import save_result
+from .options import add_pipeline_options, pipeline_config
 
 
 def register(subparsers) -> None:
@@ -34,7 +35,7 @@ def register(subparsers) -> None:
     parser.add_argument(
         "--table-mask", type=Path, help="optional table mask image (non-zero = table)"
     )
-    parser.add_argument("--config", type=Path, help="pipeline config YAML")
+    add_pipeline_options(parser)
     parser.add_argument("--out", type=Path, default=Path("outputs"), help="output folder")
     parser.set_defaults(handler=run)
 
@@ -52,7 +53,7 @@ def run(args: argparse.Namespace) -> int:
 
     validate(args)
     table = load_gray(args.table_mask) > 0 if args.table_mask else None
-    pipeline = PerceptionPipeline.from_config(args.config)
+    pipeline = PerceptionPipeline.from_config(pipeline_config(args))
     if args.bundle is not None:
         bundle = FrameBundle.load(args.bundle)
         if args.depth_source == "sensor":

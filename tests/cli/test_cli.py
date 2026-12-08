@@ -69,3 +69,19 @@ def test_segment_files(tmp_path, monkeypatch, scene, intrinsics):
     ]
     assert main(argv) == 0
     assert seen["shape"] == (480, 640, 3) and (out / "labels.png").exists()
+
+
+def test_sam_flag_chooses_the_backend(tmp_path):
+    from ll4ma_perception.cli.options import pipeline_config
+    from ll4ma_perception.config import SamConfig
+
+    parser = build_parser()
+    assert pipeline_config(parser.parse_args(["segment", "--bundle", "x"])) == PipelineConfig()
+    args = parser.parse_args(["realsense-demo", "--sam", "sam2"])
+    assert pipeline_config(args).sam.backend == "sam2"
+    path = tmp_path / "cfg.yaml"
+    PipelineConfig(sam=SamConfig(backend="sam2", points_per_side=32)).to_yaml(path)
+    cfg = pipeline_config(parser.parse_args(["segment", "--config", str(path), "--sam", "sam1"]))
+    assert cfg.sam.backend == "sam1" and cfg.sam.points_per_side == 32
+    with pytest.raises(SystemExit):
+        parser.parse_args(["segment", "--sam", "sam3"])

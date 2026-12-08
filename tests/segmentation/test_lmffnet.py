@@ -43,3 +43,18 @@ def test_segment_returns_foreground_class():
     )
     assert fg.dtype == bool and fg.shape == (4, 5)
     assert fg[:2].all() and not fg[2:].any()
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_tensor_input_equals_numpy_definition(seed, device):
+    from ll4ma_perception.segmentation.lmffnet import lmffnet_input_tensor
+
+    rng = np.random.default_rng(seed)
+    rgb = rng.integers(0, 256, (48, 64, 3)).astype(np.uint8)
+    depth = rng.integers(0, 256, (48, 64, 1)).astype(np.uint8).repeat(3, axis=2)
+    # every uint8 value, so each of the 256 divisions is checked
+    rgb[0, :64, 0] = depth[1, :64, 0] = np.arange(64)
+    rgb[2:6, :, :] = np.arange(256, dtype=np.uint8).reshape(4, 64, 1)
+    got = lmffnet_input_tensor(rgb, depth, device)
+    assert got.dtype == torch.float32 and got.is_contiguous()
+    np.testing.assert_array_equal(got.cpu().numpy(), build_lmffnet_input(rgb, depth))

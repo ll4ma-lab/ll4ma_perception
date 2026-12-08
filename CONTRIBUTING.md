@@ -18,6 +18,19 @@ Some tests pin behaviour to the reference `quber_plus_sam` pipeline on purpose
 tests compare against `quber.preprocess_utils`). If one of those fails, you changed results, not
 just code; say so in your PR.
 
+Other tests pin the speed-ups (docs/speedups.md) to the code they replaced:
+
+- **Stages ported from numpy to torch** (foreground filter, combine, depth registration,
+  inpainting, LMFFNet's input) are compared with their numpy versions, kept in
+  `tests/reference_impls.py` or, for LMFFNet, as `build_lmffnet_input`. QuBER's inputs are
+  compared with QuBER's own `predict`. The results must be identical, on the CPU and, with a GPU,
+  on CUDA (the `device` fixture). Two rules keep torch code exact on CUDA: divide by a device
+  tensor (`torch_utils.scalar`), never by a Python number, and compute in the dtype numpy would
+  use (`torch_utils.NUMPY_SCALAR_DTYPE`).
+- **Our SAM mask generator** is compared with SAM's own generators: with a fake predictor in
+  `tests/segmentation/test_sam_generator.py`, and with the real models in
+  `tests/integration/test_sam_paths.py` (identical in fp32; IoU ≥ 0.99 with the fp16 defaults).
+
 ## Conventions
 
 - **Small files, one main class each.** Aim for files under ~200 lines.
@@ -33,7 +46,9 @@ just code; say so in your PR.
 - **Conventions for data:** colour images are RGB `uint8`; depth is `float32` metres with 0 as
   invalid; masks are `bool`; transforms are named `target_from_source`.
 - **Config, not constants.** Thresholds live in `config/schema.py` with defaults that match the
-  reference, except `sam.points_per_side` (16 instead of 32, for speed; see `docs/benchmark.md`).
+  reference, except `sam.points_per_side` (16 instead of 32) and the speed settings
+  (`sam.precision`, `sam.compile`, `sam.mask_generator`, `allow_tf32`, `overlap_depth`); see
+  `docs/benchmark.md`.
   YAML keys are checked, so typos fail loudly. Keep `config/default.yaml` in sync (a test checks).
 - Type hints and a docstring on every public class and function.
 

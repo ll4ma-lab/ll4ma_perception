@@ -1,7 +1,11 @@
 """Configuration dataclasses.
 
-Defaults reproduce the quber_plus_sam reference pipeline, except ``sam.points_per_side``: 16
-instead of the reference's 32, which halves the time per frame (see docs/benchmark.md).
+Defaults follow the quber_plus_sam reference pipeline, with speed settings on top:
+``sam.points_per_side`` 16 instead of 32 (finds a few fewer objects), and fp16, ``torch.compile``,
+our GPU mask generator, TF32 and running SAM while depth is estimated (same objects). See
+docs/benchmark.md and docs/speedups.md.
+``sam.precision: fp32``, ``sam.compile: false``, ``sam.mask_generator: sam``, ``allow_tf32: false``
+and ``sam.points_per_side: 32`` give the reference exactly.
 """
 
 from __future__ import annotations
@@ -20,26 +24,53 @@ T = TypeVar("T")
 class SamConfig:
     """Mask proposals from SAM's automatic mask generator."""
 
-    backend: str = "sam1"  # "sam1" (segment_anything ViT-H, reference) or "sam2"
+    # "sam1": segment_anything ViT-H, closest to the reference. "sam2": SAM 2.1, about twice as
+    # fast but finds fewer of the reference's objects (docs/benchmark.md).
+    backend: str = "sam1"
     sam1_model_type: str = "vit_h"
     sam1_weights: str = "sam_vit_h"
-    sam2_weights: str = "sam2.1_hiera_large"
-    sam2_config: str = "configs/sam2.1/sam2.1_hiera_l.yaml"
+    sam2_weights: str = "sam2.1_hiera_base_plus"
+    sam2_config: str | None = None  # None: derived from sam2_weights (see sam2_config_path)
     # The reference passes BGR to SAM (inherited quirk); "rgb" is what SAM was trained on.
     color_order: str = "bgr"
-    # 16x16 prompt points: ~1.0 s per frame instead of ~2.1 s. 32 reproduces the reference (finds
-    # a few more objects); see docs/benchmark.md.
+    # 16x16 prompt points: about half the time of the reference's 32 (finds a few fewer
+    # objects); see docs/benchmark.md.
     points_per_side: int = 16
     pred_iou_thresh: float = 0.88
     stability_score_thresh: float = 0.95
     box_nms_thresh: float = 0.7
     min_mask_region_area: int = 300
+    # Speed settings (docs/speedups.md); none changes which objects are found.
+    precision: str = "fp16"  # SAM's image encoder and prompt decoder: "fp16" or "fp32"
+    compile: bool = True  # torch.compile the prompt decoder (and SAM 1's image encoder)
+    mask_generator: str = "gpu"  # "gpu": ours, same output, masks stay on the GPU; "sam": SAM's
 
     def __post_init__(self) -> None:
-        if self.backend not in ("sam1", "sam2"):
-            raise ValueError(f"sam.backend must be 'sam1' or 'sam2', got {self.backend!r}")
-        if self.color_order not in ("bgr", "rgb"):
-            raise ValueError(f"sam.color_order must be 'bgr' or 'rgb', got {self.color_order!r}")
+        _check_choice("sam.backend", self.backend, ("sam1", "sam2"))
+        _check_choice("sam.color_order", self.color_order, ("bgr", "rgb"))
+        _check_choice("sam.precision", self.precision, ("fp16", "fp32"))
+        _check_choice("sam.mask_generator", self.mask_generator, ("gpu", "sam"))
+
+    @property
+    def sam2_config_path(self) -> str:
+        """``sam2_config``, or the SAM 2.1 model config matching ``sam2_weights``."""
+        if self.sam2_config is not None:
+            return self.sam2_config
+        size = self.sam2_weights.removeprefix("sam2.1_hiera_")
+        if size not in SAM2_CONFIG_SUFFIX:
+            raise ValueError(
+                f"cannot derive sam.sam2_config from sam.sam2_weights={self.sam2_weights!r}; "
+                "set sam.sam2_config"
+            )
+        return f"configs/sam2.1/sam2.1_hiera_{SAM2_CONFIG_SUFFIX[size]}.yaml"
+
+
+SAM2_CONFIG_SUFFIX = {"tiny": "t", "small": "s", "base_plus": "b+", "large": "l"}
+
+
+def _check_choice(name: str, value: str, choices: tuple[str, ...]) -> None:
+    if value not in choices:
+        raise ValueError(f"{name} must be one of {choices}, got {value!r}")
 
 
 @dataclass(frozen=True)
@@ -87,6 +118,10 @@ class PointCloudConfig:
 class PipelineConfig:
     device: str = "cuda"
     seed: int | None = 0
+    allow_tf32: bool = True  # TF32 matrix maths on Ampere+ GPUs: faster, same objects
+    # On CUDA, compute SAM's proposals in a second thread and CUDA stream while the depth branch
+    # (stereo depth, preprocessing, LMFFNet) runs: same masks, 20-40 ms less per frame.
+    overlap_depth: bool = True
     sam: SamConfig = field(default_factory=SamConfig)
     segmentation: SegmentationConfig = field(default_factory=SegmentationConfig)
     stereo: StereoConfig = field(default_factory=StereoConfig)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -68,8 +69,8 @@ class InstanceSegmenter:
             refiner=QuberRefiner.from_weights(
                 store.resolve(seg.quber_weights), cfg.device, seg.quber_config
             ),
-            fg_filter=ForegroundFilter(seg.foreground_overlap),
-            combiner=MaskCombiner(seg.combine_overlap),
+            fg_filter=ForegroundFilter(seg.foreground_overlap, cfg.device),
+            combiner=MaskCombiner(seg.combine_overlap, cfg.device),
             table_filter=TableFilter(seg.table_overlap),
             resizer=ImageResizer(seg.working_width, seg.working_height),
             normalizer=DepthNormalizer(seg.depth_min_mm, seg.depth_max_mm),
@@ -81,16 +82,30 @@ class InstanceSegmenter:
         depth_u8 = self.inpainter(self.resizer.nearest(self.normalizer(depth_m)))
         return self.resizer.color(rgb), depth_u8
 
+    def propose(self, rgb: np.ndarray) -> InstanceMasks:
+        """The proposals ``segment`` would make for ``rgb``. Needs no depth, so it can run first."""
+        return self.proposer.propose(self.resizer.color(rgb))
+
     def segment(
-        self, rgb: np.ndarray, depth_m: np.ndarray, table_mask: np.ndarray | None = None
+        self,
+        rgb: np.ndarray,
+        depth_m: np.ndarray,
+        table_mask: np.ndarray | None = None,
+        proposals: InstanceMasks | Future[InstanceMasks] | None = None,
     ) -> SegmentationOutput:
-        """Segment objects in an RGB image (uint8, RGB) with registered depth (metres)."""
+        """Segment objects in an RGB image (uint8, RGB) with registered depth (metres).
+
+        ``proposals``: from :meth:`propose` on the same ``rgb``, if already made or running.
+        """
         if rgb.shape[:2] != depth_m.shape:
             raise ValueError(f"rgb {rgb.shape[:2]} and depth {depth_m.shape} must match")
         height, width = depth_m.shape
         rgb_w, depth_u8 = self.preprocess(rgb, depth_m)
-        proposals = self.proposer.propose(rgb_w)
+        if proposals is None:
+            proposals = self.proposer.propose(rgb_w)
         foreground = self.foreground.segment(rgb_w, depth_u8)
+        if isinstance(proposals, Future):
+            proposals = proposals.result()
         initial = self.fg_filter(proposals, foreground)
         refined = self.refiner.refine(rgb_w, depth_u8, initial)
         masks = self.combiner(initial, refined.masks)

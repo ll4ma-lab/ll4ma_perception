@@ -31,7 +31,9 @@ class DepthNormalizer:
 class DepthInpainter:
     """Fill zero pixels of a normalized depth image with OpenCV's Telea inpainting.
 
-    Zero means "at or below ``min_mm``", which includes invalid (0) depth.
+    Zero means "at or below ``min_mm``", which includes invalid (0) depth. When the channels
+    are identical, as :class:`DepthNormalizer` makes them, one channel is inpainted and copied:
+    OpenCV inpaints each channel the same way, so the result is the same, in half the time.
     """
 
     def __init__(self, kernel_size: int = 3, dilate: bool = True) -> None:
@@ -43,5 +45,10 @@ class DepthInpainter:
         if self.dilate:
             kernel = np.ones((self.kernel_size, self.kernel_size), np.uint8)
             mask = cv2.dilate(mask, kernel, iterations=1)
-        inpainted = cv2.inpaint(depth_u8, mask, self.kernel_size, cv2.INPAINT_TELEA)
+        if (depth_u8 == depth_u8[:, :, :1]).all():
+            first = np.ascontiguousarray(depth_u8[:, :, 0])
+            inpainted = cv2.inpaint(first, mask, self.kernel_size, cv2.INPAINT_TELEA)
+            inpainted = np.repeat(inpainted[:, :, None], depth_u8.shape[2], axis=2)
+        else:
+            inpainted = cv2.inpaint(depth_u8, mask, self.kernel_size, cv2.INPAINT_TELEA)
         return np.where(depth_u8 == 0, inpainted, depth_u8)

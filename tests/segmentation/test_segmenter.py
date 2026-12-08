@@ -117,3 +117,28 @@ def test_no_proposals(stages):
     )
     out = seg.segment(np.zeros((48, 64, 3), np.uint8), np.ones((48, 64)))
     assert len(out.masks) == 0
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_precomputed_proposals_skip_the_proposer(stages, ready):
+    from concurrent.futures import Future
+
+    rgb = np.zeros((48, 64, 3), np.uint8)
+    depth = np.full((48, 64), 0.8, np.float32)
+    expected = make_segmenter(stages).segment(rgb, depth).masks
+    proposer = stages[0]
+    proposals = make_segmenter(stages).propose(rgb)
+    if not ready:
+        future = Future()
+        future.set_result(proposals)
+        proposals = future
+    proposer.seen.clear()
+    out = make_segmenter(stages).segment(rgb, depth, proposals=proposals)
+    assert proposer.seen == []
+    np.testing.assert_array_equal(out.masks.data, expected.data)
+
+
+def test_propose_sees_the_working_resolution_image(stages):
+    segmenter = InstanceSegmenter(*stages, resizer=ImageResizer(32, 24))
+    segmenter.propose(np.zeros((48, 64, 3), np.uint8))
+    assert stages[0].seen[0].shape == (24, 32, 3)

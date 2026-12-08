@@ -1,7 +1,9 @@
 # Speed-up audit
 
 What could make the pipeline faster, with each idea measured on the real models. Measured on
-2026-12-07. **Nothing on this page is implemented yet.**
+2026-12-07. **Group A (items 1–13) is now implemented and on by default; group B is not.** See
+[Implemented](#implemented) for what shipped and the measured result. The rest of the page is the
+audit as it was done, before implementation.
 
 ## Summary
 
@@ -20,6 +22,57 @@ What could make the pipeline faster, with each idea measured on the real models.
   `torch.compile`), to mask format conversions, and to CPU work done one mask at a time.
 - **`torch.compile` helps a lot, the decoder especially; CUDA graphs barely help** (see
   [why](#why-cuda-graphs-dont-help-much)).
+
+## Implemented
+
+Group A, items 1–13, implemented on 2026-12-07 and on by default. Measured on the same frame with
+the [benchmark](benchmark.md) method:
+
+| Per frame (stereo, FFS depth) | Before | After |
+|---|---:|---:|
+| SAM ViT-H, 16×16 (the default, `--sam sam1`) | 0.98 s | **0.30 s** |
+| SAM 2.1 base-plus, 16×16 (`--sam sam2`) | ~0.5 s | **0.16 s** |
+| SAM ViT-H, 32×32 (the reference's grid) | 2.08 s | 0.53 s |
+
+| # | Where | Turned off by | Output |
+|---|---|---|---|
+| 1 | `segmentation/torch_speedups.py`, set in `PerceptionPipeline.from_config` | `allow_tf32: false` | same objects |
+| 2, 3 | `segmentation/torch_speedups.py`, applied in `sam1.py` and `sam2.py` (SAM 2.1: decoder compiled, encoder not) | `sam.precision: fp32`, `sam.compile: false` | proposals at IoU ≥ 0.999 |
+| 4 | `structures/masks.py`: `InstanceMasks` stores C-contiguous masks | always on | identical |
+| 5, 6 | `segmentation/sam_generator.py` (`GpuMaskGenerator`), `sam_predictors.py`, `sam_cleanup.py` | `sam.mask_generator: sam` | identical to SAM's own generator, for SAM 1 and SAM 2.1 |
+| 7 | `segmentation/fg_filter.py` | always on | identical |
+| 8 | `segmentation/combine.py`: the painting loop became a per-pixel "smallest mask wins" | always on | identical |
+| 9 | `segmentation/quber_inputs.py` (`QuberInputBuilder`); the QuBER fork is unchanged | always on | identical to QuBER's `predict` |
+| 10 | `segmentation/background.py`, `pipeline.py` | `overlap_depth: false` | identical |
+| 11 | `depth/registration.py` | always on | identical |
+| 12 | `preprocessing/depth.py` | always on | identical |
+| 13 | `segmentation/lmffnet.py` (`lmffnet_input_tensor`) | always on | identical |
+
+"Identical" is checked by tests, on the CPU and on CUDA: against the code each item replaced
+(kept in `tests/reference_impls.py`), against QuBER's `predict`, or against SAM's generators
+(`tests/integration/test_sam_paths.py` with the real models).
+
+**What changed from the audit's prototypes:**
+- **Items 9, 11 and 13 are now exact.** The prototypes differed slightly; two things fixed that:
+  - On CUDA, PyTorch divides by a Python number by multiplying with its reciprocal. For float32
+    that differs from numpy's division for most values, so every division is now by a tensor.
+  - Each stage now computes in the dtypes numpy used. Registration reproduces numpy's float32
+    rigid transform (the BLAS fused multiply-adds) exactly.
+- **Item 10 saves 28 ms** for SAM ViT-H and 36 ms for SAM 2.1 (24–35 ms on RGB-D frames), with
+  identical masks. The first frame of each kind is not overlapped. That frame compiles the
+  models, and while one thread compiles, compiled code in another thread fails: PyTorch's "FX
+  tracing" flag is global.
+- **Item 2, the compiled SAM ViT-H encoder, is not bit-for-bit repeatable between processes.**
+  Two runs once differed in 25 pixels over 27 objects (lowest IoU 0.997). Repeated frames in one
+  process are identical, and so are runs without `sam.compile`.
+- **Startup:** the first frame compiles SAM: about 15 s for SAM ViT-H (42 s the first time on a
+  machine), 4 s for SAM 2.1 (12 s).
+
+**Next:**
+- **Consider 32×32 as the default again.** With the speed-ups it takes 0.53 s per frame and gives
+  the reference's 29 objects (mean IoU 0.985). The 16×16 default gives 23 of them.
+- What is left is in [group B](#b-depends-on-the-scene-or-changes-the-output-slightly). QuBER's
+  post-processing (#18, about 29 ms) and FFS through TensorRT (#17) are the largest.
 
 ## Setup and method
 
@@ -92,11 +145,11 @@ identical step outputs. Items 1–6 apply to SAM 2.1 as well; see [SAM 2.1](#sam
 | 6 | SAM's small-region cleanup in 8 threads (OpenCV releases Python's lock while it runs) | 143 → 64 ms | ~80 ms | identical | small | the version from #5 |
 | 7 | Foreground filter on the GPU (masks already there, from #5) | 50.1 → 1.3 ms (16.8 ms after #4) | ~15 ms after #4 | identical | small | `segmentation/fg_filter.py` |
 | 8 | Combine masks on the GPU | 43.6 → 3.4 ms (31.3 ms after #4) | ~28 ms after #4 | identical | small | `segmentation/combine.py` |
-| 9 | Build QuBER's inputs on the GPU, vectorised | 35.4 → 3.6 ms | ~32 ms | max difference 6e-8 | small | QuBER fork `predictor.py`, or our `QuberRefiner` |
+| 9 | Build QuBER's inputs on the GPU, vectorised | 35.4 → 3.6 ms | ~32 ms | prototype: max difference 6e-8. As implemented: identical | small | QuBER fork `predictor.py`, or our `QuberRefiner` |
 | 10 | Run the depth branch (FFS, registration, preprocess, LMFFNet) at the same time as SAM, using a thread and a CUDA stream | both branches 851 → 753 ms, measured before #1–6 | up to ~45 ms once SAM is mostly GPU work (not re-measured) | same work, reordered | medium | `pipeline.py` |
-| 11 | Register depth on the GPU (`scatter_reduce` with `amin`) | 27.7 → 2.7 ms | ~25 ms | 0.004% of pixels differ by > 1 mm (float32 maths) | small | `depth/registration.py` |
+| 11 | Register depth on the GPU (`scatter_reduce` with `amin`) | 27.7 → 2.7 ms | ~25 ms | prototype: 0.004% of pixels differ by > 1 mm (float32 maths). As implemented: identical | small | `depth/registration.py` |
 | 12 | Inpaint one depth channel and copy it, instead of three identical channels | 16.0 → 7.7 ms | ~8 ms | identical | trivial | `preprocessing/depth.py` |
-| 13 | Build LMFFNet's input on the GPU | 11.1 → 0.2 ms | ~11 ms | float32: max difference 7e-7, but a few foreground pixels flipped. Do it in float64 on the GPU to match exactly (not yet verified) | small | `segmentation/lmffnet.py` |
+| 13 | Build LMFFNet's input on the GPU | 11.1 → 0.2 ms | ~11 ms | prototype in float32: max difference 7e-7, and a few foreground pixels flipped. As implemented, in float64: identical | small | `segmentation/lmffnet.py` |
 
 ### Items 1–6 measured together
 
@@ -260,6 +313,8 @@ model is made of many tiny kernels. Here that applies only to LMFFNet, which is 
 - **FFS** is already compiled and takes 43 ms.
 
 ## Suggested order
+
+Steps 1–4 are done (see [Implemented](#implemented)); this is the order as planned.
 
 1. **Small changes: #1, #2, #3, #4.**
    - Each is a few lines behind a config option, in `segmentation/sam1.py` and

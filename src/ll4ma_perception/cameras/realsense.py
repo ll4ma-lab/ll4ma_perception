@@ -57,6 +57,7 @@ class RealSenseCamera:
 
         s = self.settings
         device = rs_device.find_device(rs, s.serial)
+        rs_device.require_ir_pair(device, rs)
         (cw, ch), (iw, ih) = rs_device.stream_sizes(
             (s.color_width, s.color_height),
             (s.ir_width, s.ir_height),

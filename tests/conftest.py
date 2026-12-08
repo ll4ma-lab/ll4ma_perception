@@ -29,6 +29,12 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+@pytest.fixture(params=["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+def device(request) -> str:
+    """Torch stages are tested on the CPU and, with a GPU, on CUDA, where rounding can differ."""
+    return request.param
+
+
 @pytest.fixture
 def require_weights():
     """Call with weight names; skips the test unless they are already on disk."""

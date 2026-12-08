@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from ..torch_utils import scalar, to_device
 from .base import ForegroundSegmenter
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406])
@@ -25,6 +27,19 @@ def build_lmffnet_input(rgb: np.ndarray, depth_u8: np.ndarray) -> np.ndarray:
     depth = depth_u8.astype(np.float32) / 255.0
     stacked = np.concatenate([color, depth], axis=2)  # H, W, 6
     return np.ascontiguousarray(stacked.transpose(2, 0, 1)[None])
+
+
+def lmffnet_input_tensor(rgb: np.ndarray, depth_u8: np.ndarray, device: str) -> Any:
+    """:func:`build_lmffnet_input`, computed with torch on ``device``: the same values."""
+    import torch
+
+    f64, f32 = torch.float64, torch.float32
+    bgr = to_device(rgb, device).flip(-1).to(f64)
+    mean = torch.tensor(IMAGENET_MEAN, dtype=f64, device=device)
+    std = torch.tensor(IMAGENET_STD, dtype=f64, device=device)
+    color = ((bgr / scalar(255.0, f64, device) - mean) / std).to(f32)
+    depth = to_device(depth_u8, device).to(f32) / scalar(255.0, f32, device)
+    return torch.cat([color, depth], 2).permute(2, 0, 1)[None].contiguous()
 
 
 class LmffnetForeground(ForegroundSegmenter):
@@ -47,7 +62,7 @@ class LmffnetForeground(ForegroundSegmenter):
     def segment(self, rgb: np.ndarray, depth_u8: np.ndarray) -> np.ndarray:
         import torch
 
-        x = torch.from_numpy(build_lmffnet_input(rgb, depth_u8)).to(self.device)
+        x = lmffnet_input_tensor(rgb, depth_u8, self.device)
         with torch.no_grad():
             logits = self.network(x)
         return (logits[0].argmax(dim=0) == FOREGROUND_CLASS).cpu().numpy()

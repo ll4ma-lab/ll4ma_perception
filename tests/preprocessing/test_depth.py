@@ -58,3 +58,25 @@ class TestDepthInpainter:
         np.testing.assert_array_equal(
             DepthInpainter()(depth), quber_utils.inpaint_depth(depth.copy())
         )
+
+
+class TestDepthInpainterOneChannel:
+    """Inpainting one of three identical channels gives the three-channel result."""
+
+    @pytest.mark.parametrize("seed", range(4))
+    def test_matches_inpainting_all_channels(self, seed):
+        import reference_impls as ref
+
+        rng = np.random.default_rng(seed)
+        depth = DepthNormalizer()(rng.uniform(0.0, 1.6, (60, 80)).astype(np.float32))
+        depth[rng.random((60, 80)) < 0.15] = 0
+        depth[20:30, 30:45] = 0  # a large hole
+        np.testing.assert_array_equal(DepthInpainter()(depth), ref.inpaint_depth(depth))
+
+    def test_different_channels_use_the_full_path(self):
+        import reference_impls as ref
+
+        rng = np.random.default_rng(9)
+        depth = rng.integers(0, 255, (30, 40, 3)).astype(np.uint8)
+        depth[rng.random((30, 40)) < 0.1] = 0
+        np.testing.assert_array_equal(DepthInpainter()(depth), ref.inpaint_depth(depth))

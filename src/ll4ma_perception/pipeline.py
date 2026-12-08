@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import random
 from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 
 import numpy as np
@@ -13,9 +14,12 @@ from .config.schema import PipelineConfig
 from .depth.base import DepthEstimator
 from .depth.registration import DepthRegistrar
 from .geometry.cloud_builder import PointCloudBuilder
+from .segmentation.background import BackgroundProposer
 from .segmentation.segmenter import InstanceSegmenter
+from .segmentation.torch_speedups import configure_tf32
 from .structures.camera import CameraIntrinsics
 from .structures.frames import RGBDFrame, StereoFrame
+from .structures.masks import InstanceMasks
 from .structures.result import PerceptionResult
 from .weights.store import WeightStore
 
@@ -37,11 +41,18 @@ class PerceptionPipeline:
         cloud_builder: PointCloudBuilder | None = None,
         depth_estimator: DepthEstimator | Callable[[], DepthEstimator] | None = None,
         registrar: DepthRegistrar | None = None,
+        overlap_device: str | None = None,
     ) -> None:
+        """``overlap_device``: a CUDA device to compute SAM's proposals on in a second thread
+        and stream, overlapping the depth branch (from the second frame of each kind and size
+        on); ``None`` runs every stage in turn."""
         self.segmenter = segmenter
         self.cloud_builder = cloud_builder or PointCloudBuilder()
         self._depth_estimator = depth_estimator
         self.registrar = registrar or DepthRegistrar()
+        self._background = (
+            BackgroundProposer(segmenter.propose, overlap_device) if overlap_device else None
+        )
 
     @classmethod
     def from_config(
@@ -52,6 +63,7 @@ class PerceptionPipeline:
         store = store or WeightStore()
         if cfg.seed is not None:
             seed_everything(cfg.seed)
+        configure_tf32(cfg.allow_tf32)
         logger.info("Loading segmentation models on %s", cfg.device)
         segmenter = InstanceSegmenter.from_config(cfg, store)
 
@@ -66,7 +78,8 @@ class PerceptionPipeline:
             segmenter,
             PointCloudBuilder.from_config(cfg.pointcloud),
             load_stereo,
-            DepthRegistrar(cfg.stereo.registration_hole_fill_px),
+            DepthRegistrar(cfg.stereo.registration_hole_fill_px, cfg.device),
+            overlap_device=cfg.device if cfg.overlap_depth and is_cuda(cfg.device) else None,
         )
 
     @property
@@ -95,19 +108,24 @@ class PerceptionPipeline:
     ) -> PerceptionResult:
         """``rgb``: HxWx3 uint8 RGB; ``depth``: HxW metres registered to ``rgb`` (0 = invalid)."""
         frame = RGBDFrame(rgb, depth, intrinsics)
-        segmentation = self.segmenter.segment(frame.rgb, frame.depth, table_mask)
-        cloud = self.cloud_builder.build(frame.rgb, frame.depth, intrinsics, segmentation.masks)
-        return PerceptionResult(
-            frame.rgb, frame.depth, intrinsics, segmentation.masks, cloud, segmentation.debug
-        )
+        key = ("rgbd", frame.rgb.shape)
+        result = self._segment(frame, table_mask, self._start_proposals(frame.rgb, key))
+        self._frame_done(key)
+        return result
 
     def segment_stereo(
         self, frame: StereoFrame, table_mask: np.ndarray | None = None
     ) -> PerceptionResult:
-        """Estimate depth with Fast-FoundationStereo, then segment (in the colour camera if any)."""
-        rgbd = self.estimate_depth(frame)
-        result = self.segment_rgbd(rgbd.rgb, rgbd.depth, rgbd.intrinsics, table_mask)
+        """Estimate depth with Fast-FoundationStereo, then segment (in the colour camera if any).
+
+        With ``overlap_device``, SAM's proposals are computed while depth is estimated.
+        """
+        rgb = segmentation_image(frame)
+        key = ("stereo", frame.left.shape, rgb.shape)
+        proposals = self._start_proposals(rgb, key)
+        result = self._segment(self.estimate_depth(frame), table_mask, proposals)
         result.debug["stereo_left"] = frame.left
+        self._frame_done(key)
         return result
 
     def estimate_depth(self, frame: StereoFrame) -> RGBDFrame:
@@ -115,11 +133,46 @@ class PerceptionPipeline:
         depth_left = self.depth_estimator.estimate(frame)
         left_intrinsics = frame.calibration.intrinsics
         if not frame.has_color_camera:
-            return RGBDFrame(frame.left_as_rgb(), depth_left, left_intrinsics)
+            return RGBDFrame(segmentation_image(frame), depth_left, left_intrinsics)
         depth = self.registrar(
             depth_left, left_intrinsics, frame.color_intrinsics, frame.color_from_left
         )
-        return RGBDFrame(frame.color, depth, frame.color_intrinsics)
+        return RGBDFrame(segmentation_image(frame), depth, frame.color_intrinsics)
+
+    def _start_proposals(self, rgb: np.ndarray, key: tuple) -> Future[InstanceMasks] | None:
+        return self._background.start(rgb, key) if self._background is not None else None
+
+    def _frame_done(self, key: tuple) -> None:
+        if self._background is not None:
+            self._background.frame_done(key)
+
+    def _segment(
+        self,
+        frame: RGBDFrame,
+        table_mask: np.ndarray | None,
+        proposals: Future[InstanceMasks] | None,
+    ) -> PerceptionResult:
+        if proposals is None:
+            segmentation = self.segmenter.segment(frame.rgb, frame.depth, table_mask)
+        else:
+            segmentation = self.segmenter.segment(
+                frame.rgb, frame.depth, table_mask, proposals=proposals
+            )
+        cloud = self.cloud_builder.build(
+            frame.rgb, frame.depth, frame.intrinsics, segmentation.masks
+        )
+        return PerceptionResult(
+            frame.rgb, frame.depth, frame.intrinsics, segmentation.masks, cloud, segmentation.debug
+        )
+
+
+def segmentation_image(frame: StereoFrame) -> np.ndarray:
+    """The image a stereo frame is segmented in: the colour image, else the left image."""
+    return frame.color if frame.has_color_camera else frame.left_as_rgb()
+
+
+def is_cuda(device: str) -> bool:
+    return str(device).startswith("cuda")
 
 
 def load_config(config: PipelineConfig | str | Path | None) -> PipelineConfig:

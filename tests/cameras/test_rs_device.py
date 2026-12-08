@@ -8,21 +8,28 @@ from ll4ma_perception.cameras import rs_device
 rs = SimpleNamespace(
     stream=SimpleNamespace(color="color", depth="depth", infrared="infrared"),
     option=SimpleNamespace(emitter_enabled="emitter_enabled"),
-    camera_info=SimpleNamespace(name="name", serial_number="serial"),
+    camera_info=SimpleNamespace(name="name", serial_number="serial", usb_type_descriptor="usb"),
 )
 
 
 class FakeProfile:
-    def __init__(self, stream):
+    def __init__(self, stream, index=0):
         self._stream = stream
+        self._index = index
 
     def stream_type(self):
         return self._stream
 
+    def stream_index(self):
+        return self._index
+
 
 class FakeSensor:
     def __init__(self, streams, emitter=True):
-        self.profiles = [FakeProfile(s) for s in streams]
+        # each stream is a name, or (name, index) for the IR imagers
+        self.profiles = [
+            FakeProfile(*s) if isinstance(s, tuple) else FakeProfile(s) for s in streams
+        ]
         self.emitter = emitter
         self.options = {}
 
@@ -37,19 +44,23 @@ class FakeSensor:
 
 
 class FakeDevice:
-    def __init__(self, name, serial, stereo):
-        self.info = {"name": name, "serial": serial}
+    def __init__(self, name, serial, stereo, usb="3.2"):
+        self.info = {"name": name, "serial": serial, "usb": usb}
         self.stereo = stereo
 
     def get_info(self, key):
         return self.info[key]
 
+    def supports(self, key):
+        return key in self.info
+
     def first_depth_sensor(self):
         return self.stereo
 
 
-D435 = FakeDevice("Intel RealSense D435", "111", FakeSensor(["depth", "infrared"]))
-D405 = FakeDevice("Intel RealSense D405", "222", FakeSensor(["depth", "infrared", "color"], False))
+IR_PAIR = [("infrared", 1), ("infrared", 2)]
+D435 = FakeDevice("Intel RealSense D435", "111", FakeSensor(["depth", *IR_PAIR]))
+D405 = FakeDevice("Intel RealSense D405", "222", FakeSensor(["depth", *IR_PAIR, "color"], False))
 
 
 def with_devices(*devices):
@@ -72,6 +83,18 @@ def test_find_device_explains_when_missing(serial):
 
 def test_describe_device():
     assert rs_device.describe_device(D405, rs) == "Intel RealSense D405 (222)"
+
+
+def test_require_ir_pair_accepts_both_imagers():
+    rs_device.require_ir_pair(D435, rs)
+    rs_device.require_ir_pair(D405, rs)
+
+
+def test_require_ir_pair_explains_usb2():
+    # over USB 2 the stereo module lists only the left IR stream
+    usb2 = FakeDevice("Intel RealSense D415", "333", FakeSensor(["depth", ("infrared", 1)]), "2.1")
+    with pytest.raises(RuntimeError, match=r"USB 2\.1.*USB 3 port"):
+        rs_device.require_ir_pair(usb2, rs)
 
 
 def test_color_on_stereo_sensor():

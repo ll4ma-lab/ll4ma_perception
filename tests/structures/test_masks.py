@@ -79,3 +79,11 @@ def test_empty_stack_operations():
     assert empty.areas.shape == (0,)
     assert len(empty.drop_empty()) == 0 and len(empty.resized(12, 8)) == 0
     assert empty.to_label_image().shape == (4, 6)
+
+
+def test_stores_c_contiguous_bool():
+    transposed = np.zeros((2, 4, 3), np.uint8).transpose(0, 2, 1)  # as SAM's generators give
+    masks = InstanceMasks(transposed)
+    assert masks.data.flags.c_contiguous and masks.data.dtype == bool
+    contiguous = np.zeros((2, 3, 4), bool)
+    assert InstanceMasks(contiguous).data is contiguous  # no copy when already fine

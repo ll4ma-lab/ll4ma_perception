@@ -1,32 +1,38 @@
 # Speed benchmark
 
-How fast the pipeline runs, and which settings change that. Measured on 2026-12-07.
+How fast the pipeline runs, and which settings change that. Measured on 2026-12-07, after the
+speed-ups in [speedups.md](speedups.md) were implemented. The measurements from before them,
+earlier the same day, are kept under [Before the speed-ups](#before-the-speed-ups).
 
-Two settings appear throughout this page:
+The settings on this page:
 
-- **Default:** `PipelineConfig()`. SAM ViT-H with **16×16** prompt points
-  (`sam.points_per_side: 16`).
-- **Reference:** the same with `sam.points_per_side: 32`. This reproduces the lab's
-  `quber_plus_sam` service exactly, and was the default until these results showed 16×16 is about
-  twice as fast.
+- **Default:** `PipelineConfig()`. SAM ViT-H with 16×16 prompt points, with the speed-ups: fp16
+  and `torch.compile`, our GPU mask generator, TF32, and SAM's proposals overlapped with the depth
+  branch.
+- **`--sam sam2`:** the default with `sam.backend: sam2`: SAM 2.1 base-plus with the same
+  speed-ups (its image encoder is not compiled: that saved at most 5 ms).
+- **Reference:** reproduces the lab's `quber_plus_sam` service exactly. 32×32 prompt points, fp32,
+  no `torch.compile`, SAM's own mask generator, no TF32 (the config is in the
+  [README](../README.md#configuration)).
 
 ## Summary
 
-- **About 1.0 s per frame with the default settings.** The reference settings take 2.1 s.
-- **SAM's mask proposals are most of the time:** 69% with the default, 81% with the reference.
-  Depth is cheap: FFS takes 43 ms, and registering its depth to the colour image another 26 ms.
-- **The default finds slightly fewer objects:** 27 on the sample frame, against 29 for the
-  reference. 23 of them match the reference's objects (see the
-  [SAM model ablation](#sam-model-ablation)).
-- Using the camera's own depth or the fastest FFS model saves at most 70 ms.
-- SAM 2.1 with 32×32 prompt points is slower than the default at every model size (1.06–1.22 s).
-  It matches only 15–17 of the reference's objects and misses large objects such as the monitor.
-  With 16×16 points it is about twice as fast as the default, but matches only 12–17 (see
-  [speedups.md](speedups.md#sam-21)). SAM 2's own settings keep the monitor whole but match at
-  most 20 (see [below](#sam-21-with-sam-2s-own-settings)).
-- Startup: about 9.4 s to load the models, then 2.8 s for the first frame.
-- GPU memory: about 7.3 GB at peak, the same for both settings.
-- What could make it faster, measured but not yet implemented: [speedups.md](speedups.md).
+- **The default takes 0.30 s per frame,** down from 0.98 s before the speed-ups. It finds the same
+  27 objects; each matches its mask from before at IoU ≥ 0.97.
+- **`--sam sam2` takes 0.16 s per frame.** It finds 22 objects, 17 of which match the reference's
+  29 (the default matches 23).
+- **With the speed-ups, SAM ViT-H at 32×32 points takes 0.53 s and finds the reference's 29
+  objects** (mean IoU 0.985; the lowest, one object, 0.86). That is nearly the reference's result,
+  in about half the time the old 16×16 default took.
+- **The reference itself now takes 1.85 s,** against 2.08 s before. The ported stages give
+  identical results, so they are on in every setting.
+- **SAM's proposals are still most of the time:** 192 of the default's 325 ms when the stages
+  run one after another. Overlapping SAM with the depth branch then saves 28 ms (36 ms with
+  `--sam sam2`).
+- **Startup:** 9 s to load the models, then 15 s for the first frame, which compiles SAM (42 s the
+  first time on a machine, before PyTorch's compile cache is filled). With `--sam sam2`: 4 s, then
+  4 s (12 s the first time).
+- **GPU memory:** 4.6 GB allocated and 7.7 GB reserved at peak with the default.
 
 ## Setup
 
@@ -34,21 +40,97 @@ Two settings appear throughout this page:
 |---|---|
 | GPU | NVIDIA RTX 4090, 24 GB, driver 535.309.01 |
 | CPU | AMD Ryzen 7 5700X (8 cores, 16 threads) |
-| Software | torch 2.6.0+cu124, ll4ma_perception commit `b6fa265` |
+| Software | torch 2.6.0+cu124, ll4ma_perception with the speed-up changes, on top of commit `66e7518` |
 | Input | `tests/data/sample_bundle/00000/bundle`: a RealSense D405 capture, 640×480, of a cluttered desk |
 | Depth | FFS `ffs_23-36-37` on the IR pair, registered to the colour camera (unless noted) |
 
 **Method:**
+- Each setting ran in its own process: loading, one first frame, 2 warm-up runs, then 10 timed
+  runs on the same frame. The tables show the median.
 - Each stage is timed with `torch.cuda.synchronize()` before and after it, so GPU work is counted
   in the stage that launched it.
-- Each setting got 2 warm-up runs and 10 timed runs on the same frame. The tables show the median.
-  Individual runs were within about 2% of the median.
+- For per-stage times, the overlap was turned off (`overlap_depth: false`), so that each stage is
+  timed on its own. Totals with the overlap are given separately.
+- First frames on a new machine were measured with empty `TORCHINDUCTOR_CACHE_DIR` and
+  `TRITON_CACHE_DIR` folders.
+- **Agreement with the reference:** each setting's final objects were matched one-to-one to the
+  reference's 29 objects, greedily by mask IoU, a match at IoU ≥ 0.5 (as in the
+  [SAM model ablation](#sam-model-ablation)).
 - Nothing else was using the GPU.
-- The default's startup numbers come from a separate run of `PerceptionPipeline.from_config()` with
-  no overrides. Its per-frame median there was 1.03 s (1.01–1.07 s), against 0.98 s in the main
-  benchmark: normal variation between runs.
 
 ## Startup
+
+| Step | Default | `--sam sam2` | Reference |
+|---|---|---|---|
+| Load SAM, LMFFNet and QuBER (`PerceptionPipeline.from_config`) | 9.0 s | 4.0 s | 10.1 s |
+| First frame: loads FFS, compiles SAM | 14.6 s | 3.7 s | 3.7 s |
+| First frame, the first time on a machine (empty compile caches) | 41.7 s | 11.8 s | n/m |
+| Every frame after that | 0.30 s | 0.16 s | 1.85 s |
+
+- **The first frame is slow because SAM is compiled on it.** PyTorch caches the compiled code on
+  disk, so later processes compile faster. FFS was already compiled before the speed-ups.
+- **The first frame of each kind is not overlapped.** That is the first stereo frame, the first
+  RGB-D frame, and the first frame after a change of image size. While one thread compiles,
+  compiled code in another thread fails, so these frames run their stages one after another.
+
+## Where the time goes
+
+Per stage, in ms, with the stages run one after another (`overlap_depth: false`):
+
+| Stage | Default | `--sam sam2` | Before the speed-ups (default) |
+|---|---:|---:|---:|
+| **SAM proposals** | **192** | **71** | **673** |
+| QuBER refine | 50 | 43 | 83 |
+| FFS stereo depth | 43 | 42 | 43 |
+| Preprocess (resize, normalize, inpaint depth) | 15 | 15 | 30 |
+| LMFFNet foreground | 8 | 7 | 18 |
+| Point cloud | 6 | 5 | 6 |
+| Combine masks | 5 | 5 | 45 |
+| Foreground filter | 4 | 3 | 52 |
+| Register depth to the colour camera | 2 | 2 | 26 |
+| Other | 1 | 0 | 2 |
+| **Total, one stage after another** | **325** | **192** | **977** |
+| **Total, SAM overlapped with depth, preprocessing and LMFFNet (default)** | **297** | **156** | |
+
+**What is left:**
+- **SAM:** its image encoder and prompt decoder, now in fp16 and compiled, plus the small-region
+  cleanup on the CPU (SAM ViT-H only).
+- **QuBER:** its network takes about 16 ms. The rest is its post-processing: panoptic grouping and
+  per-instance loops on the CPU ([speedups.md](speedups.md) item 18, not implemented).
+- **FFS:** already compiled and in fp16. TensorRT might save up to about 30 ms (item 17).
+
+## Settings compared
+
+| Setting | Per frame, median (min–max) | Objects found | Match the reference's 29 (mean IoU) | Points in cloud |
+|---|---|---:|---:|---:|
+| **Default** | **0.30 s** (0.28–0.34) | 27 | 23 (0.87) | 132,208 |
+| `--sam sam2` | 0.16 s (0.15–0.17) | 22 | 17 (0.89) | 88,030 |
+| Default with 32×32 points (`sam.points_per_side: 32`) | 0.53 s (0.52–0.55) | 29 | 29 (0.985) | 155,943 |
+| Default, with D405 sensor depth instead of FFS | 0.27 s (0.26–0.28) | 26 | n/a | 184,898 |
+| `--sam sam2`, with D405 sensor depth | 0.13 s (0.13–0.14) | 22 | n/a | 68,072 |
+| Reference | 1.85 s (1.83–1.87) | 29 | 29 (1.00) | 156,203 |
+| The old default without the speed-ups that change numbers (16×16, `sam.precision: fp32`, `sam.compile: false`, `sam.mask_generator: sam`, `allow_tf32: false`) | 0.81 s (0.81–0.83) | 27 | 23 (0.87) | 132,258 |
+
+n/a: the sensor-depth rows segment a different depth image, so their objects are not comparable
+with the reference's.
+
+- **The speed-ups keep the default's objects.** Against the last row (the old default, computed
+  as before): the same 27 objects, each at IoU ≥ 0.97. SAM's proposals themselves match at IoU
+  ≥ 0.999; QuBER and the combine step pass small differences on.
+- **32×32 points are now affordable.** They cost 0.23 s more per frame than the default and give
+  the reference's objects. Consider making them the default (see [speedups.md](speedups.md#implemented)).
+- How to select each setting: `sam.points_per_side: 32`; sensor depth: pass an `RGBDFrame`, or use
+  `realsense-demo --depth-source sensor`; the reference: the config in the
+  [README](../README.md#configuration).
+
+## Before the speed-ups
+
+Measured earlier on 2026-12-07, at commit `b6fa265`, before any speed-up was implemented. Here
+"Default" means SAM ViT-H at 16×16 as shipped then (fp32, SAM's own mask generator), and
+"Reference" the same at 32×32. Each setting got 2 warm-up runs and 10 timed runs; individual runs
+were within about 2% of the median.
+
+### Startup
 
 | Step | Default (16×16) | Reference (32×32) |
 |---|---|---|
@@ -59,7 +141,7 @@ Two settings appear throughout this page:
 
 The first result arrives about 12 s after the program starts (13 s with the reference settings).
 
-## Where the time goes
+### Where the time went
 
 | Stage | Default (ms) | Share | Reference (ms) | Share |
 |---|---:|---:|---:|---:|
@@ -86,7 +168,7 @@ The first result arrives about 12 s after the program starts (13 s with the refe
 - The default also gives fewer proposals: 77 instead of 127. That speeds up the foreground filter,
   QuBER and the combine step, which handle every proposal.
 
-## Settings compared
+### Settings compared
 
 | Setting | Per frame, median (min–max) | Speed-up over reference | Objects found | Points in cloud |
 |---|---|---:|---:|---:|
@@ -107,7 +189,7 @@ How to select each setting in `PipelineConfig` or the YAML config:
 - SAM 2.1: `sam.backend: sam2`. The [SAM model ablation](#sam-model-ablation) shows how to pick a
   model size.
 
-### Per-stage times for each setting (ms)
+#### Per-stage times for each setting (ms)
 
 | Stage | Default | Reference | Reference + sensor depth | Reference + FFS 20-30-48 | SAM 2.1 large |
 |---|---:|---:|---:|---:|---:|
@@ -126,7 +208,7 @@ How to select each setting in `PipelineConfig` or the YAML config:
 
 n/m: not measured separately for SAM 2.1.
 
-### SAM batch size (no effect)
+#### SAM batch size (no effect)
 
 SAM's automatic mask generator checks its prompt points in batches of `points_per_batch` (64 by
 default). Larger batches did not help. This was measured on SAM alone, with the reference 32×32
@@ -142,8 +224,10 @@ grid, in a separate run:
 ## SAM model ablation
 
 Which mask proposer to use, judged on speed and on how closely its objects match the reference's.
-This was a separate run on the same frame, with the same method. FFS `23-36-37` depth and the rest
-of the pipeline were unchanged.
+This was a separate run on the same frame, with the same method, **before the speed-ups**: the
+times are from then. With the speed-ups, see [Settings compared](#settings-compared) and
+[speedups.md](speedups.md#sam-21). FFS `23-36-37` depth and the rest of the pipeline were
+unchanged.
 
 **Agreement with the reference:** each setting's final objects were matched one-to-one to the
 reference's 29 objects, with greedy matching by mask IoU. A pair counts as a match at IoU ≥ 0.5.
@@ -200,7 +284,7 @@ The settings compared:
 
 | Setting | What it is |
 |---|---|
-| **Ours** | What `sam.backend: sam2` runs today: 16×16 points, `pred_iou_thresh` 0.88, `stability_score_thresh` 0.95, BGR input. The cleanup is skipped because the CUDA extension is not built |
+| **Ours** | What `sam.backend: sam2` runs: 16×16 points, `pred_iou_thresh` 0.88, `stability_score_thresh` 0.95, BGR input, no hole and speck cleanup |
 | **+ cleanup** | Ours, with SAM 2's hole and speck cleanup (300 px), using its CUDA kernel compiled separately for this test |
 | **+ cleanup, RGB** | The same, with RGB input, which is what SAM 2 was trained on |
 | **SAM 2 defaults** | `SAM2AutomaticMaskGenerator(model)`: 32×32 points, `pred_iou_thresh` 0.8, RGB, no cleanup |
@@ -254,14 +338,14 @@ then how many of the default's 27.
   the default. To choose between the models on accuracy, compare them on a labelled dataset such
   as OSD.
 
-To pick a SAM 2.1 size, set `sam.backend: sam2`, `sam.sam2_weights: sam2.1_hiera_<size>` (`tiny`,
-`small`, `base_plus`, `large`) and the matching `sam.sam2_config`
-(`configs/sam2.1/sam2.1_hiera_<t|s|b+|l>.yaml`).
+`--sam sam2` uses base-plus, the size that matched the most of the default's objects. To pick
+another size, set `sam.sam2_weights: sam2.1_hiera_<size>` (`tiny`, `small`, `base_plus`,
+`large`); `sam.sam2_config` follows it.
 
 ## Other measurements
 
-These are spot checks from the same day, not the timed benchmark above, all with the reference
-settings (before the default changed).
+These are spot checks from the same day, not the timed benchmark above, all with the old
+reference settings (before the 16×16 default and before the speed-ups).
 
 | Run | First frame | Later frames | Objects |
 |---|---|---|---|
@@ -275,13 +359,19 @@ settings (before the default changed).
 
 ## Caveats
 
-- **Only the reference setting (`sam.points_per_side: 32`) reproduces `quber_plus_sam` exactly.**
-  The default finds fewer objects (27 vs 29 here) and matches 23 of the reference's 29. Check it on
-  your own scenes; switch back if it misses objects you need.
-- **SAM 2.1 prints a warning on every frame.** We install it without its optional CUDA extension
-  (`SAM2_BUILD_CUDA=0` in `pyproject.toml`), so it skips a hole-filling step. SAM 2's documentation
-  says this does not affect results in most cases.
+- **Only the reference settings reproduce `quber_plus_sam` exactly** (the config is in the
+  [README](../README.md#configuration)). The default finds fewer objects (27 vs 29 here) and
+  matches 23 of the reference's 29. With `sam.points_per_side: 32` and the speed-ups, the reference's
+  29 objects all come out, at mean IoU 0.985 (the lowest, one object, 0.86). Check on your own
+  scenes.
+- **The compiled SAM ViT-H is not bit-for-bit repeatable between processes.** Two runs of the
+  default once differed in 25 pixels over the 27 objects (lowest IoU 0.997). Repeated frames in
+  one process were identical, and so were runs without `sam.compile`.
+- **With `sam.mask_generator: sam`, SAM 2.1 prints a warning on every frame.** We install it
+  without its optional CUDA extension (`SAM2_BUILD_CUDA=0` in `pyproject.toml`), so SAM 2's own
+  generator skips a hole-filling step. Our generator never runs that step, so it does not warn.
 - **This is one frame on one machine.** The time depends on how many masks SAM proposes: busier
   scenes produce more of them. On a smaller GPU, the SAM image encoder and FFS will take longer.
-- **GPU memory is PyTorch's figure:** 6.4 GB allocated and 7.3 GB reserved at peak, with both the
-  default and the reference settings. `nvidia-smi` will show somewhat more, for the CUDA context.
+- **GPU memory is PyTorch's figure:** at peak, 4.6 GB allocated and 7.7 GB reserved with the
+  default (5.6 GB reserved without the overlap), 2.3 and 4.4 GB with `--sam sam2`, and 6.4 and
+  7.3 GB with the reference. `nvidia-smi` will show somewhat more, for the CUDA context.

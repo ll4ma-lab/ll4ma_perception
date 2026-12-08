@@ -16,12 +16,10 @@ import pytest
 
 from ll4ma_perception import PerceptionPipeline, PipelineConfig, StereoFrame
 from ll4ma_perception.fileio.calibration import load_ffs_k_txt
-from ll4ma_perception.fileio.frame_bundle import FrameBundle
 from ll4ma_perception.fileio.images import load_rgb
 
 pytestmark = [pytest.mark.gpu, pytest.mark.weights]
 
-SAMPLE_BUNDLE = Path(__file__).parents[1] / "data" / "sample_bundle"
 SEGMENTATION_WEIGHTS = ("quber", "lmffnet", "sam_vit_h")
 STEREO_WEIGHTS = ("ffs_23-36-37",)
 
@@ -68,18 +66,6 @@ def test_full_stereo_pipeline(pipeline, ffs_demo_frame):
     assert np.isfinite(result.pointcloud.points).all()
 
 
-def find_sample_bundle(root: Path) -> Path | None:
-    """``root`` itself if it is a bundle, else the first ``root/*/bundle`` (``--save`` layout)."""
-    if (root / "calibration.yaml").exists():
-        return root
-    found = sorted(p.parent for p in root.glob("*/bundle/calibration.yaml"))
-    return found[0] if found else None
-
-
-def test_sample_bundle(pipeline):
-    path = find_sample_bundle(SAMPLE_BUNDLE)
-    if path is None:
-        pytest.skip("no tests/data/sample_bundle (realsense-demo --save tests/data/sample_bundle)")
-    bundle = FrameBundle.load(path)
-    result = pipeline.segment_stereo(bundle.to_stereo_frame())
+def test_sample_bundle(pipeline, sample_bundle):
+    result = pipeline.segment_stereo(sample_bundle.to_stereo_frame())
     assert result.num_objects > 0 and result.masks.is_disjoint()

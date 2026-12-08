@@ -15,7 +15,9 @@ class InstanceMasks:
         masks = np.asarray(masks)
         if masks.ndim != 3:
             raise ValueError(f"masks must be (N, H, W), got shape {masks.shape}")
-        self._masks = masks.astype(bool, copy=False)
+        # C order: masks from SAM's own generators arrive transposed, which slows every later
+        # numpy operation on them (docs/speedups.md, item 4).
+        self._masks = np.ascontiguousarray(masks, dtype=bool)
 
     # ------------------------------------------------------------------ constructors
     @classmethod

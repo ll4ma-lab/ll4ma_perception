@@ -16,8 +16,26 @@ def test_defaults_match_reference_pipeline():
 
 
 def test_default_sam_points_trade_parity_for_speed():
-    # The one deliberate difference from the reference (32): about twice as fast.
+    # The one deliberate difference in output from the reference (32): about twice as fast.
     assert PipelineConfig().sam.points_per_side == 16
+
+
+def test_speed_settings_are_on_by_default():
+    cfg = PipelineConfig()
+    assert cfg.allow_tf32 and cfg.overlap_depth
+    assert (cfg.sam.precision, cfg.sam.compile, cfg.sam.mask_generator) == ("fp16", True, "gpu")
+
+
+def test_sam2_defaults_to_base_plus_with_derived_config():
+    sam = SamConfig()
+    assert sam.sam2_weights == "sam2.1_hiera_base_plus" and sam.sam2_config is None
+    assert sam.sam2_config_path == "configs/sam2.1/sam2.1_hiera_b+.yaml"
+    for size, suffix in (("tiny", "t"), ("small", "s"), ("large", "l")):
+        derived = SamConfig(sam2_weights=f"sam2.1_hiera_{size}").sam2_config_path
+        assert derived == f"configs/sam2.1/sam2.1_hiera_{suffix}.yaml"
+    assert SamConfig(sam2_config="my.yaml").sam2_config_path == "my.yaml"
+    with pytest.raises(ValueError, match="sam2_config"):
+        _ = SamConfig(sam2_weights="custom").sam2_config_path
 
 
 def test_yaml_round_trip(tmp_path):
@@ -45,6 +63,10 @@ def test_invalid_choices_are_rejected():
         SamConfig(backend="sam3")
     with pytest.raises(ValueError):
         SamConfig(color_order="hsv")
+    with pytest.raises(ValueError, match="precision"):
+        SamConfig(precision="int8")
+    with pytest.raises(ValueError, match="mask_generator"):
+        SamConfig(mask_generator="cpu")
 
 
 def test_shipped_default_yaml_matches_defaults():

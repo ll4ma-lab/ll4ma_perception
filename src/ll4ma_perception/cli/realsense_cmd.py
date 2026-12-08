@@ -7,6 +7,8 @@ import logging
 import time
 from pathlib import Path
 
+from .options import add_pipeline_options, pipeline_config
+
 logger = logging.getLogger(__name__)
 
 
@@ -22,7 +24,7 @@ def register(subparsers) -> None:
         "--emitter", choices=("on", "off"), default="on", help="IR dot projector (not on D405)"
     )
     parser.add_argument("--serial", help="camera serial number (default: first found)")
-    parser.add_argument("--config", type=Path, help="pipeline config YAML")
+    add_pipeline_options(parser)
     parser.add_argument(
         "--save", type=Path, help="save each frame bundle + result under this folder"
     )
@@ -45,7 +47,7 @@ def run(args: argparse.Namespace) -> int:
     settings = RealSenseSettings(emitter=args.emitter == "on", serial=args.serial)
     count = 0
     with RealSenseCamera(settings) as camera:  # open the camera first: its errors come fast
-        pipeline = PerceptionPipeline.from_config(args.config)
+        pipeline = PerceptionPipeline.from_config(pipeline_config(args))
         while args.frames == 0 or count < args.frames:
             bundle = camera.capture()
             start = time.perf_counter()
