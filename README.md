@@ -67,6 +67,15 @@ uv run pytest               # unit tests: CPU only, no weights needed, a few sec
 Extras: `sam2` (SAM 2.1 backend), `fastsam` (FastSAM backend, through `ultralytics`, which is
 AGPL-3.0), `realsense` (pyrealsense2), `viz` (open3d), `all`.
 
+For 6D poses of known objects (CAD models) from these segments, also clone
+[ll4ma_pose_estimation](https://github.com/ll4ma-lab/ll4ma_pose_estimation) and the FoundationPose fork
+into `perception_stack/`, and set them up as ll4ma_pose_estimation's README says:
+
+```bash
+git clone git@github.com:ll4ma-lab/ll4ma_pose_estimation.git
+git clone -b ll4ma git@github.com:ll4ma-lab/FoundationPose.git
+```
+
 ### Weights
 
 QuBER, LMFFNet and Fast-FoundationStereo weights are in **private** ll4ma-lab Hugging Face repos
