@@ -8,7 +8,8 @@ htmlcov/
 dist/
 build/
 *.egg-info/
-# model weights never go in git (they live in the HF cache)
+# model weights never go in git; downloads land in /weights/ (anchored: not src/.../weights/)
+/weights/
 *.pth
 *.pt
 outputs/

@@ -109,3 +109,9 @@ def test_available_does_not_download(tmp_path):
 def test_cache_dir_from_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("LL4MA_PERCEPTION_CACHE", str(tmp_path / "c"))
     assert WeightStore().cache_dir == tmp_path / "c"
+
+
+def test_cache_dir_defaults_to_checkout_weights_folder(monkeypatch):
+    monkeypatch.delenv("LL4MA_PERCEPTION_CACHE", raising=False)
+    repo = Path(__file__).resolve().parents[2]
+    assert WeightStore().cache_dir == repo / "weights"

@@ -28,8 +28,19 @@ def sha256_of(path: Path, chunk_size: int = 1 << 20) -> str:
     return digest.hexdigest()
 
 
+def _checkout_root() -> Path | None:
+    """The repo root when running from a source checkout (src layout, editable install)."""
+    root = Path(__file__).resolve().parents[3]
+    return root if (root / "pyproject.toml").is_file() else None
+
+
 def default_cache_dir() -> Path:
-    return Path(os.environ.get(CACHE_ENV, Path.home() / ".cache" / "ll4ma_perception"))
+    """``$LL4MA_PERCEPTION_CACHE``, else ``<repo>/weights`` (gitignored) in a source checkout,
+    else ``~/.cache/ll4ma_perception`` for a non-editable install."""
+    if env := os.environ.get(CACHE_ENV):
+        return Path(env)
+    root = _checkout_root()
+    return root / "weights" if root else Path.home() / ".cache" / "ll4ma_perception"
 
 
 class WeightStore:

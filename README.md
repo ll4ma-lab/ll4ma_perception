@@ -88,7 +88,8 @@ uv run ll4ma-perception weights download        # quber, lmffnet, sam_vit_h, sam
 uv run ll4ma-perception weights list
 ```
 
-Files are cached in `~/.cache/ll4ma_perception` (`LL4MA_PERCEPTION_CACHE`). To use copies you
+Files are downloaded into `weights/` in this checkout (gitignored; delete it to clean up). Set
+`LL4MA_PERCEPTION_CACHE` to put them elsewhere. To use copies you
 already have, set `LL4MA_PERCEPTION_WEIGHTS_DIR` to a folder laid out like the HF repos
 (`quber.pth`, `rgbd_lmffnet.pth`, `sam_vit_h_4b8939.pth`, `23-36-37/model_best_bp2_serialize.pth`,
 ...; `ll4ma-perception weights list` shows each path). Checksums are still verified.
